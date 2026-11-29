@@ -3,8 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
 <title>ASCII Knight</title>
 <style>
   html, body { margin: 0; height: 100%; background: #141518; overflow: hidden; }
@@ -23,7 +27,6 @@
     flex-direction: column;
     align-items: flex-start;
     user-select: none;
-    filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.94));
   }
 
   /* 1. Day of Week - Snug to clock top */
@@ -109,6 +112,7 @@
     vertical-align: 0.04em;
     color: #f2f4f8;
     animation: clockPulse 1s ease-in-out infinite;
+    will-change: opacity;
     line-height: 1;
     font-weight: 700;
     flex-shrink: 0;
@@ -387,7 +391,7 @@ for (let r = 0; r < KR; r++) for (let c = 0; c < KC; c++) {
   knightMask[r * KC + c] = on;
 }
 const isKnight = new Uint8Array(N), glyph = new Int8Array(N);   // glyph = ตัวอักษรที่บังคับใช้ (-1 = เลือกตามความเข้ม)
-function set(i, l, col) { lum[i] = l; isKnight[i] = 0; glyph[i] = -1; const j = i * 3; rgb[j] = col[0]; rgb[j + 1] = col[1]; rgb[j + 2] = col[2]; }
+function setCell(i, l, r, g, b, gl) { lum[i] = l; isKnight[i] = 0; glyph[i] = gl; const j = i * 3; rgb[j] = r; rgb[j + 1] = g; rgb[j + 2] = b; }
 
 // วาดรูปเรียวไปตามเส้นโค้ง: เรียก fn(ช่อง, ตำแหน่งตามยาว a, ระยะขวาง q -1..1, แถว, คอลัมน์)
 const SEG = new Float64Array(40 * 9);
@@ -450,65 +454,116 @@ for (const W of WRAP) for (const P of W.pts) { P[0] += OX; P[1] += OY; }
 const FABRIC = 6;                                             // ตำแหน่งตัวอักษรผ้าใน GRASS_CHARS
 const lin = (n) => Array.from({ length: n }, (_, k) => k / (n - 1));
 const AV = lin(20);
-
-function strandPoints(S, t, k) {
-  const pts = [], hws = [];
+const S_POW = new Float64Array(20), S_S2 = new Float64Array(20), S_S13 = new Float64Array(20), S_S26 = new Float64Array(20), S_S17 = new Float64Array(20);
+for (let i = 0; i < 20; i++) {
+  const s = i / 19;
+  S_POW[i] = Math.pow(s, 1.35);
+  S_S2[i] = 0.35 * s * s;
+  S_S13[i] = TAU * 1.3 * s;
+  S_S26[i] = TAU * 2.6 * s;
+  S_S17[i] = TAU * 1.7 * s;
+}
+for (const S of STRANDS) {
   const [R, Cp, T] = [S.root, S.ctrl, S.tip];
+  S.bx = new Float64Array(20); S.by = new Float64Array(20);
+  S.nx = new Float64Array(20); S.ny = new Float64Array(20);
+  S.baseW = new Float64Array(20);
+  S.pts = Array.from({ length: 20 }, () => [0, 0]);
+  S.hws = new Float64Array(20);
   for (let i = 0; i < 20; i++) {
     const s = i / 19, u = 1 - s;
-    const bx = u * u * R[0] + 2 * u * s * Cp[0] + s * s * T[0], by = u * u * R[1] + 2 * u * s * Cp[1] + s * s * T[1];
-    const tx = 2 * u * (Cp[0] - R[0]) + 2 * s * (T[0] - Cp[0]), ty = 2 * u * (Cp[1] - R[1]) + 2 * s * (T[1] - Cp[1]);
-    const tl = Math.hypot(tx, ty) + 1e-9, nx = -ty / tl, ny = tx / tl;
-    // คลื่นวิ่งจากโคนไปปลาย (ครบรอบพอดีทุก LOOP วินาที) ยิ่งปลายยิ่งสะบัดแรง
-    const w1 = Math.sin(TAU * (1.3 * s - t / LOOP) + S.ph);
-    const w2 = Math.sin(TAU * (2.6 * s - 2 * t / LOOP) + S.ph * 1.7);
-    const d = WAVE * S.amp * (Math.pow(s, 1.35) * w1 + 0.35 * s * s * w2);
-    pts.push([bx + nx * d, by + ny * d]);
-    const twist = 0.78 + 0.22 * Math.sin(TAU * (1.7 * s - t / LOOP) + S.ph + 1);   // ผ้าบิดตัว = กว้างแคบสลับกัน
-    hws.push(S.width * (0.7 + 0.3 * Math.sin(Math.PI * Math.min(1, s * 1.2))) * twist * (1 - 0.25 * s));
+    S.bx[i] = u * u * R[0] + 2 * u * s * Cp[0] + s * s * T[0];
+    S.by[i] = u * u * R[1] + 2 * u * s * Cp[1] + s * s * T[1];
+    const tx = 2 * u * (Cp[0] - R[0]) + 2 * s * (T[0] - Cp[0]);
+    const ty = 2 * u * (Cp[1] - R[1]) + 2 * s * (T[1] - Cp[1]);
+    const tl = Math.hypot(tx, ty) + 1e-9;
+    S.nx[i] = -ty / tl; S.ny[i] = tx / tl;
+    S.baseW[i] = S.width * (0.7 + 0.3 * Math.sin(Math.PI * Math.min(1, s * 1.2))) * (1 - 0.25 * s);
   }
-  return { pts, hws };
+  const dx = T[0] - Cp[0], dy = T[1] - Cp[1], dl = Math.hypot(dx, dy) + 1e-9;
+  S.dirX = dx / dl; S.dirY = dy / dl;
+}
+for (const W of WRAP) {
+  W.av = lin(W.pts.length);
+  W.work = W.pts.map(([x, y]) => [x, y]);
+}
+const NP = 22;
+const PARTICLES = Array.from({ length: NP }, (_, p) => ({
+  p,
+  sIdx: p % STRANDS.length,
+  ph0: p / NP,
+  atIdx: Math.min(19, 14 + (hash3(p, 2, 9) % 6)),
+  distScale: 6 + 10 * rnd(p, 3),
+  liftScale: 2 + 4 * rnd(p, 4),
+}));
+
+function updateStrandPoints(S, t) {
+  const { pts, hws, bx, by, nx, ny, baseW } = S;
+  const wPhase1 = -TAU * (t / LOOP) + S.ph;
+  const wPhase2 = -TAU * (2 * t / LOOP) + S.ph * 1.7;
+  const tPhase = -TAU * (t / LOOP) + S.ph + 1;
+  const amp = WAVE * S.amp;
+  for (let i = 0; i < 20; i++) {
+    const w1 = Math.sin(S_S13[i] + wPhase1);
+    const w2 = Math.sin(S_S26[i] + wPhase2);
+    const d = amp * (S_POW[i] * w1 + S_S2[i] * w2);
+    pts[i][0] = bx[i] + nx[i] * d;
+    pts[i][1] = by[i] + ny[i] * d;
+    const twist = 0.78 + 0.22 * Math.sin(S_S17[i] + tPhase);
+    hws[i] = baseW[i] * twist;
+  }
 }
 
-function cloth(pts, hws, t, k, tatter, ph) {
-  brush(pts, hws, pts.length === 20 ? AV : lin(pts.length), (i, a, q, r, c) => {
+const RED_R0 = RED_DARK[0], RED_G0 = RED_DARK[1], RED_B0 = RED_DARK[2];
+const RED_DR = RED[0] - RED_R0, RED_DG = RED[1] - RED_G0, RED_DB = RED[2] - RED_B0;
+
+function cloth(pts, hws, av, t, k, tatter, ph) {
+  const tPhase = -TAU * (t / LOOP) + ph + Math.PI / 2;
+  brush(pts, hws, av, (i, a, q) => {
     const thr = tatter ? smoothstep(0.82, 1.0, a) : 0;
     if (thr > 0) {                                                       // ปลายผ้าลุ่ยเล็กน้อย (รูอยู่กับเนื้อผ้า ขยับตามผ้า)
       const hn = hash3(Math.floor(a * 55), Math.floor((q + 1) * 2.5), k + 7) % 1000 / 1000;
       if (hn < thr * 0.45 || Math.abs(q) > 1 - 0.35 * thr * (hash3(Math.floor(a * 40), k, 3) % 1000 / 1000)) return;
     }
     // แสงเงาแบบผ้าจริง: สันคลื่นรับแสง ร่องคลื่นเป็นเงา (ไล่โทนกว้าง ๆ ตามความยาวผ้า ไม่เป็นเส้นลาย)
-    const crest = 0.5 + 0.5 * Math.cos(TAU * (1.3 * a - t / LOOP) + ph + Math.PI / 2);
+    const crest = 0.5 + 0.5 * Math.cos(TAU * 1.3 * a + tPhase);
     const across = 0.92 + 0.08 * Math.cos(q * Math.PI);                // กลางผ้าสว่างกว่าขอบนิดเดียว
     const rolled = 1 - 0.22 * smoothstep(0.72, 1, Math.abs(q));        // ขอบผ้าม้วนเข้า เป็นเงา
     const l = (0.4 + 0.32 * crest) * across * rolled;
-    const col = lerp3(RED_DARK, RED, 0.2 + 0.8 * crest);
-    set(i, l, col);
-    glyph[i] = FABRIC + Math.max(0, Math.min(4, Math.floor((l - 0.26) / 0.1)));   // ลายทอ: + x X % & ตามความสว่าง
-    return;
-    set(i, l, col);
+    const lk = clamp(0.2 + 0.8 * crest);
+    const gl = FABRIC + Math.max(0, Math.min(4, Math.floor((l - 0.26) / 0.1)));   // ลายทอ: + x X % & ตามความสว่าง
+    setCell(i, l, RED_R0 + RED_DR * lk, RED_G0 + RED_DG * lk, RED_B0 + RED_DB * lk, gl);
   });
 }
 
 function scarf(t) {
-  STRANDS.forEach((S, k) => { const { pts, hws } = strandPoints(S, t, k); cloth(pts, hws, t, k, true, S.ph); });
+  for (let k = 0; k < STRANDS.length; k++) {
+    const S = STRANDS[k];
+    updateStrandPoints(S, t);
+    cloth(S.pts, S.hws, AV, t, k, true, S.ph);
+  }
   const wob = 0.35 * Math.sin(TAU * t / LOOP);                          // ผ้าพันคอขยับนิด ๆ
-  WRAP.forEach((P, k) => cloth(P.pts.map(([x, y], i) => [x, y + wob * Math.sin(i * 1.3 + k)]), P.hws, t, 9 + k, false, 0.7 + k));
+  for (let k = 0; k < WRAP.length; k++) {
+    const P = WRAP[k], pts = P.pts, work = P.work;
+    for (let i = 0; i < pts.length; i++) {
+      work[i][0] = pts[i][0];
+      work[i][1] = pts[i][1] + wob * Math.sin(i * 1.3 + k);
+    }
+    cloth(work, P.hws, P.av, t, 9 + k, false, 0.7 + k);
+  }
   // เศษผ้าปลิวออกจากปลาย
-  const NP = 22;
+  const tNorm = t / (LOOP * 2);
   for (let p = 0; p < NP; p++) {
-    const S = STRANDS[p % STRANDS.length];
-    const ph = ((t / (LOOP * 2) + p / NP) % 1 + 1) % 1;
-    const { pts } = strandPoints(S, t, p % STRANDS.length);
-    const at = pts[Math.min(19, 14 + (hash3(p, 2, 9) % 6))];
-    const dir = [S.tip[0] - S.ctrl[0], S.tip[1] - S.ctrl[1]], dl = Math.hypot(dir[0], dir[1]);
-    const dist = ph * (6 + 10 * rnd(p, 3));
-    const x = at[0] + dir[0] / dl * dist + 1.5 * Math.sin(TAU * ph * 2 + p);
-    const y = at[1] + dir[1] / dl * dist - ph * (2 + 4 * rnd(p, 4));
+    const P = PARTICLES[p], S = STRANDS[P.sIdx];
+    const ph = ((tNorm + P.ph0) % 1 + 1) % 1;
+    const at = S.pts[P.atIdx];
+    const dist = ph * P.distScale;
+    const x = at[0] + S.dirX * dist + 1.5 * Math.sin(TAU * ph * 2 + P.p);
+    const y = at[1] + S.dirY * dist - ph * P.liftScale;
     const c = Math.floor(x * 2), r = Math.floor(y);
     if (c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
     const i = r * COLS + c, l = 0.68 * (1 - 0.7 * ph) * smoothstep(0, 0.08, ph);
-    if (l > lum[i]) { set(i, l, RED); glyph[i] = FABRIC; }
+    if (l > lum[i]) setCell(i, l, RED[0], RED[1], RED[2], FABRIC);
   }
 }
 
@@ -525,32 +580,53 @@ for (let k = 0, n = Math.round(COLS * 5.5); k < n; k++) {       // ต้นห�
 }
 BLADES.sort((a, b) => a.y - b.y);
 const FRONT_FROM = BLADES.findIndex((B) => B.y > ROWS - 4);    // ต้นหญ้าแถวหน้าสุด วาดทับเท้าอัศวิน
-function wind(x, t) {                                         // ลมพัดเป็นระลอกจากซ้ายไปขวา
-  const gust = Math.pow(0.5 + 0.5 * Math.sin(TAU * (x / 60 - t / P2)), 3);          // ระลอกลมแรงวิ่งผ่าน
-  return GRASS_WIND * (0.18 + 0.55 * gust + 0.12 * Math.sin(TAU * (x / 17 - 2 * t / P2) + 1.3));
+for (let k = 0; k < BLADES.length; k++) {
+  const B = BLADES[k];
+  if (FRONT_FROM >= 0 && k >= FRONT_FROM && B.h > 10) B.h = 10;   // หญ้าแถวหน้าสุดไม่บังตัวอัศวินมากเกิน
+  const steps = Math.max(1, Math.round(B.h));
+  B.steps = steps;
+  B.invSteps = 1 / steps;
+  const bc = lerp3(GRASS_FAR, GRASS_NEAR, B.depth);
+  B.br = bc[0]; B.bg = bc[1]; B.bb = bc[2];
+  B.dr = GRASS_TIP[0] - bc[0]; B.dg = GRASS_TIP[1] - bc[1]; B.db = GRASS_TIP[2] - bc[2];
+  B.windScale = 0.6 + 0.6 * B.depth;
+  B.swayScale = 0.5 + B.depth;
+  B.lumBase = 0.12 + 0.32 * B.depth;
+  B.tipTint = 0.25 + 0.35 * B.tint;
+  B.isFar = B.depth < 0.1;
+  B.x60 = B.x / 60;
+  B.x17 = TAU * (B.x / 17) + 1.3;
+  B.ph2 = B.ph * 1.7;
 }
 function blades(t, from, to) {
+  const tNorm = t / P2, wt2 = TAU * 2 * tNorm, w3 = TAU * 3 * tNorm, w5 = TAU * 5 * tNorm;
   for (let k = from; k < to; k++) {
-    const B = BLADES[k], w = wind(B.x, t);
-    let lean = B.lean0 + w * (0.6 + 0.6 * B.depth)                  // ลมหลัก + แต่ละต้นสะบัดของตัวเอง
-      + (0.35 * Math.sin(TAU * 3 * t / P2 + B.ph) + 0.15 * Math.sin(TAU * 5 * t / P2 + B.ph * 1.7)) * (0.5 + B.depth);
-    lean = Math.max(-1.1, Math.min(1.5, lean));                    // ไม่ให้ลู่จนนอนราบ
-    const sheen = Math.pow(0.5 + 0.5 * Math.sin(TAU * (B.x / 60 - t / P2) - 0.3), 3);   // หญ้าที่ลู่ลมจะพลิกรับแสง
-    const h = k >= FRONT_FROM && FRONT_FROM >= 0 ? Math.min(B.h, 10) : B.h;   // หญ้าแถวหน้าสุดไม่บังตัวอัศวินมากเกิน
-    const steps = Math.max(1, Math.round(h));
-    const baseCol = lerp3(GRASS_FAR, GRASS_NEAR, B.depth);
+    const B = BLADES[k];
+    const wavePhase = TAU * (B.x60 - tNorm);
+    const g0 = 0.5 + 0.5 * Math.sin(wavePhase), gust = g0 * g0 * g0;
+    const w = GRASS_WIND * (0.18 + 0.55 * gust + 0.12 * Math.sin(B.x17 - wt2));
+    let lean = B.lean0 + w * B.windScale                  // ลมหลัก + แต่ละต้นสะบัดของตัวเอง
+      + (0.35 * Math.sin(w3 + B.ph) + 0.15 * Math.sin(w5 + B.ph2)) * B.swayScale;
+    if (lean < -1.1) lean = -1.1; else if (lean > 1.5) lean = 1.5;                    // ไม่ให้ลู่จนนอนราบ
+    const s0 = 0.5 + 0.5 * Math.sin(wavePhase - 0.3), sheen = s0 * s0 * s0;   // หญ้าที่ลู่ลมจะพลิกรับแสง
+    const h = B.h, steps = B.steps, invSteps = B.invSteps, leanH = lean * h * 0.55;
+    const lumBase = B.lumBase, tipTint = B.tipTint, sheen45 = 0.45 * sheen, sheen7 = 0.7 * sheen;
+    const br = B.br, bg = B.bg, bb = B.bb, dr = B.dr, dg = B.dg, db = B.db, isFar = B.isFar;
     for (let s = 0; s <= steps; s++) {
-      const u = s / steps;                                    // 0 = โคน, 1 = ปลาย
-      const x = B.x + lean * h * 0.55 * u * u, y = B.y - h * u;
+      const u = s * invSteps, u2 = u * u;                                    // 0 = โคน, 1 = ปลาย
+      const x = B.x + leanH * u2, y = B.y - h * u;
       const r = Math.floor(y), c = Math.floor(x * 2);
       if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
       const i = r * COLS + c;
       const slope = 2.2 * lean * u;                           // ความเอียง (คอลัมน์ต่อแถว) -> เลือกตัวอักษร
-      const g = B.depth < 0.1 ? (u > 0.5 ? G_TICK : G_DOT) : u > 0.9 && steps > 2 ? (slope > 0.5 ? G_TICK : G_COMMA)
+      const g = isFar ? (u > 0.5 ? G_TICK : G_DOT) : u > 0.9 && steps > 2 ? (slope > 0.5 ? G_TICK : G_COMMA)
         : slope > 0.6 ? G_SLASH : slope < -0.6 ? G_BACK : G_PIPE;
-      const l = (0.12 + 0.32 * B.depth) * (0.7 + 0.3 * u) * (0.75 + 0.7 * sheen * u);
-      const col = lerp3(baseCol, GRASS_TIP, u * u * (0.25 + 0.35 * B.tint) + 0.45 * sheen * u);
-      if (l >= lum[i]) { set(i, l, col); glyph[i] = g; }
+      const l = lumBase * (0.7 + 0.3 * u) * (0.75 + sheen7 * u);
+      if (l >= lum[i]) {
+        let tk = u2 * tipTint + sheen45 * u;
+        if (tk > 1) tk = 1;
+        setCell(i, l, br + dr * tk, bg + dg * tk, bb + db * tk, g);
+      }
     }
   }
 }
@@ -558,14 +634,15 @@ function blades(t, from, to) {
 const FLUFF = Array.from({ length: Math.round(COLS / 3.5) }, (_, k) => ({
   k, x0: rnd(k, 11) * COLS * 0.5, y0: H0 * (0.25 + 0.95 * rnd(k, 12)), laps: 1 + (k % 2), bob: 1 + 3 * rnd(k, 13), ph: rnd(k, 14) * TAU }));
 function fluff(t) {
-  const span = COLS * 0.5;
-  for (const F of FLUFF) {
-    const x = (F.x0 + span * F.laps * t / P2) % span;
-    const y = F.y0 + F.bob * Math.sin(TAU * t / P2 + F.ph);
+  const span = COLS * 0.5, tP2 = t / P2, tauT = TAU * tP2;
+  for (let k = 0; k < FLUFF.length; k++) {
+    const F = FLUFF[k];
+    const x = (F.x0 + span * F.laps * tP2) % span;
+    const y = F.y0 + F.bob * Math.sin(tauT + F.ph);
     const r = Math.floor(y), c = Math.floor(x * 2);
     if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
     const i = r * COLS + c;
-    if (lum[i] < 0.1) { set(i, 0.42, GRASS_TIP); glyph[i] = F.k % 3 ? G_DOT : FABRIC; }   // บางเม็ดเป็น + ให้สะดุดตา
+    if (lum[i] < 0.1) setCell(i, 0.42, GRASS_TIP[0], GRASS_TIP[1], GRASS_TIP[2], F.k % 3 ? G_DOT : FABRIC);   // บางเม็ดเป็น + ให้สะดุดตา
   }
 }
 
@@ -590,25 +667,28 @@ function scene(t) {
   blades(t, 0, FRONT_FROM < 0 ? BLADES.length : FRONT_FROM);
   fluff(t);
   // หายใจ: ช่วงบนของตัวยกขึ้นลงเบา ๆ เท้าอยู่กับที่ (ครบรอบทุก 2 ลูป -> ยังวนลูปเนียน)
-  const breath = BREATH * (0.5 - 0.5 * Math.cos(TAU * t / P2));
-  const sway = SWAY * Math.sin(TAU * t / P2 + 0.8);                   // โยกตัวช้า ๆ (คาบเดียวกับการหายใจ)
+  const tLoop = t / LOOP, tP2 = t / P2;
+  const breath = BREATH * (0.5 - 0.5 * Math.cos(TAU * tP2));
+  const sway = SWAY * Math.sin(TAU * tP2 + 0.8);                   // โยกตัวช้า ๆ (คาบเดียวกับการหายใจ)
+  const kStride = KC + CLOAK_PAD;
   for (let r = 0; r < KR; r++) {
     const wgt = smoothstep(KR * 0.92, KR * 0.35, r);                   // ยิ่งสูงยิ่งขยับมาก เท้าอยู่กับที่
     const rowLift = r + breath * wgt, rowSway = sway * wgt * wgt;
-    for (let c = 0; c < KC + CLOAK_PAD; c++) {
-      const tc = c + KX;
-      if (tc >= COLS) break;
+    const rowWave2 = 0.3 * Math.sin(TAU * (2 * tLoop - r / 9) + 1.1);
+    const rowPhase1 = tLoop - r / 22;
+    const wRowOff = r * kStride, outRowOff = (r + KY) * COLS + KX;
+    for (let c = 0; c < kStride; c++) {
+      if (c + KX >= COLS) break;
       // ผ้าคลุม: ยิ่งไปทางขวา (ชายผ้าที่ปลิวอิสระ) ยิ่งพลิ้วมาก คลื่นวิ่งจากบนลงล่างตามลม
-      const w = cloakW[r * (KC + CLOAK_PAD) + c];
+      const w = cloakW[wRowOff + c];
       let dx = 0, dy = 0;
       if (w > 0) {
-        dx = CLOAK * w * (0.35 + 0.55 * Math.sin(TAU * (t / LOOP - r / 22 - c / 45))
-                         + 0.3 * Math.sin(TAU * (2 * t / LOOP - r / 9) + 1.1));
-        dy = 0.35 * CLOAK * w * Math.sin(TAU * (t / LOOP - c / 16) + 0.5);
+        dx = CLOAK * w * (0.35 + 0.55 * Math.sin(TAU * (rowPhase1 - c / 45)) + rowWave2);
+        dy = 0.35 * CLOAK * w * Math.sin(TAU * (tLoop - c / 16) + 0.5);
       }
       const sx = c - dx + rowSway, sy = rowLift - dy;
       const L = sampleKnight(sx, sy);
-      const i = (r + KY) * COLS + tc, j = i * 3;
+      const i = outRowOff + c, j = i * 3;
       if (L < 0.06) {                                                  // นอกตัว -> เห็นทุ่งหญ้า / ในตัว -> บังหญ้า
         const mr = Math.round(sy), mc = Math.round(sx);
         if (mr >= 0 && mr < KR && mc >= 0 && mc < KC && knightMask[mr * KC + mc]) lum[i] = 0;
@@ -623,13 +703,15 @@ function scene(t) {
 }
 
 // ================================================================ ตัวอักษร -> ภาพ
-const view = document.getElementById("view"), ctx = view.getContext("2d");
+const view = document.getElementById("view"), ctx = view.getContext("2d", { alpha: false });
 const W = COLS * CW, H = ROWS * CH;
 view.width = W; view.height = H;
+const BG_CSS = `rgb(${BG[0]},${BG[1]},${BG[2]})`;
 const START = [], COUNT = BUCKETS.map((b) => b.length);
 BUCKETS.reduce((s, b, k) => { START[k] = s; return s + b.length; }, 0);
 const GRASS_CHARS = "|/\\',." + "+xX%&", GRASS0 = BUCKETS.join("").length;   // ต่อท้ายด้วยตัวอักษรลายทอของผ้า
 const MASKS = [...BUCKETS.join("") + GRASS_CHARS].map((ch) => {
+  if (ch === " ") return null;
   const g = document.createElement("canvas"); g.width = CW; g.height = CH;
   const gx = g.getContext("2d");
   gx.font = FONT; gx.textBaseline = "middle"; gx.fillStyle = "#fff"; gx.fillText(ch, 0, CH / 2);
@@ -637,44 +719,52 @@ const MASKS = [...BUCKETS.join("") + GRASS_CHARS].map((ch) => {
   for (let k = 0; k < m.length; k++) m[k] = d[k * 4 + 3];
   return m;
 });
+const CELL_HASH = new Uint32Array(N);
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) CELL_HASH[r * COLS + c] = hash3(r, c, 1);
+const L0 = LEVELS[0], L1 = LEVELS[1], L2 = LEVELS[2], L3 = LEVELS[3], L4 = LEVELS[4], L5 = LEVELS[5];
 const ascii = document.createElement("canvas"); ascii.width = W; ascii.height = H;
 const actx = ascii.getContext("2d");
 const img = actx.createImageData(W, H), px32 = new Uint32Array(img.data.buffer);
 const glowA = document.createElement("canvas"), glowB = document.createElement("canvas"), glowC = document.createElement("canvas");
 [[glowA, 2], [glowB, 4], [glowC, 8]].forEach(([g, s]) => { g.width = Math.ceil(W / s); g.height = Math.ceil(H / s); });
-const GLOW_PASSES = [glowA, glowB, glowC].map(g => ({ canvas: g, ctx: g.getContext("2d") }));
+const GLOW_PASSES = [glowA, glowB, glowC].map(g => {
+  const c = g.getContext("2d");
+  c.globalCompositeOperation = "copy";
+  return { canvas: g, ctx: c, w: g.width, h: g.height };
+});
 
 function draw() {
   px32.fill(0);
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    const i = r * COLS + c, L = lum[i];
-    let m;
-    if (glyph[i] >= 0) m = MASKS[GRASS0 + glyph[i]];                       // ต้นหญ้า: ตัวอักษรตามความเอียง
-    else {
-      let level = 0;
-      while (level < LEVELS.length && L >= LEVELS[level]) level++;
-      if (level === 0) continue;
-      m = MASKS[START[level] + hash3(r, c, 1) % COUNT[level]];             // ตัวอักษรนิ่ง (เปลี่ยนตามความเข้มเท่านั้น)
-    }
-    const k = (isKnight[i] ? 0.9 : 0.6 + 0.45 * L) * 255, j = i * 3;   // อัศวินสีเรียบ ผ้าสว่างตามแสงเงา
-    const pr = Math.min(255, rgb[j] * k) | 0, pg = Math.min(255, rgb[j + 1] * k) | 0, pb = Math.min(255, rgb[j + 2] * k) | 0;
-    const col = (pb << 16) | (pg << 8) | pr;
-    let o0 = (r * CH) * W + c * CW, mi = 0;
-    for (let y = 0; y < CH; y++, o0 += W) for (let x = 0; x < CW; x++, mi++) {
-      const v = m[mi];
-      if (v) px32[o0 + x] = (v << 24) | col;
+  for (let r = 0; r < ROWS; r++) {
+    const rOff = r * COLS, yBase = (r * CH) * W;
+    for (let c = 0; c < COLS; c++) {
+      const i = rOff + c, L = lum[i], gIdx = glyph[i];
+      let m;
+      if (gIdx >= 0) m = MASKS[GRASS0 + gIdx];                       // ต้นหญ้า: ตัวอักษรตามความเอียง
+      else {
+        if (L < L0) continue;
+        const level = L < L2 ? (L < L1 ? 1 : 2) : L < L4 ? (L < L3 ? 3 : 4) : (L < L5 ? 5 : 6);
+        m = MASKS[START[level] + CELL_HASH[i] % COUNT[level]];             // ตัวอักษรนิ่ง (เปลี่ยนตามความเข้มเท่านั้น)
+      }
+      const k = (isKnight[i] ? 0.9 : 0.6 + 0.45 * L) * 255, j = i * 3;   // อัศวินสีเรียบ ผ้าสว่างตามแสงเงา
+      const pr = Math.min(255, rgb[j] * k) | 0, pg = Math.min(255, rgb[j + 1] * k) | 0, pb = Math.min(255, rgb[j + 2] * k) | 0;
+      const col = (pb << 16) | (pg << 8) | pr;
+      let o0 = yBase + c * CW, mi = 0;
+      for (let y = 0; y < CH; y++, o0 += W) for (let x = 0; x < CW; x++, mi++) {
+        const v = m[mi];
+        if (v) px32[o0 + x] = (v << 24) | col;
+      }
     }
   }
   actx.putImageData(img, 0, 0);
   ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
-  ctx.fillStyle = `rgb(${BG.join(",")})`; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = BG_CSS; ctx.fillRect(0, 0, W, H);
   ctx.drawImage(ascii, 0, 0);
   if (GLOW > 0) {                                                          // แสงฟุ้ง: ย่อภาพลงทีละครึ่งแล้วขยายทับ
     let src = ascii;
     for (let k = 0; k < 3; k++) {
       const p = GLOW_PASSES[k];
-      p.ctx.clearRect(0, 0, p.canvas.width, p.canvas.height);
-      p.ctx.drawImage(src, 0, 0, p.canvas.width, p.canvas.height);
+      p.ctx.drawImage(src, 0, 0, p.w, p.h);
       src = p.canvas;
     }
     ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = GLOW;
@@ -830,11 +920,32 @@ function initClock() {
     ampmEl = timeEl.querySelector('.clock-ampm');
   }
 
-  function createSlot(char, extraClass) {
-    const slot = document.createElement('span');
-    slot.className = 'odo-slot' + (extraClass ? ' ' + extraClass : '');
-    slot.dataset.char = char;
+  let pendingAnims = [];
+  let animScheduled = false;
+  function flushAnims() {
+    animScheduled = false;
+    if (pendingAnims.length === 0) return;
+    void pendingAnims[0].incoming.offsetWidth;
+    const batch = pendingAnims;
+    pendingAnims = [];
+    requestAnimationFrame(() => {
+      for (let i = 0; i < batch.length; i++) {
+        const item = batch[i];
+        item.incoming.className = 'odo-num odo-current';
+        if (item.current) item.current.className = 'odo-num odo-old odo-exit';
+      }
+    });
+  }
+  function queueSlotAnim(incoming, current) {
+    pendingAnims.push({ incoming, current });
+    if (!animScheduled) {
+      animScheduled = true;
+      queueMicrotask(flushAnims);
+    }
+  }
 
+  function initSlotContent(slot, char) {
+    slot.dataset.char = char;
     const ghost = document.createElement('span');
     ghost.className = 'odo-ghost';
     ghost.setAttribute('aria-hidden', 'true');
@@ -845,14 +956,23 @@ function initClock() {
     num.textContent = char;
 
     slot.append(ghost, num);
+    slot._ghost = ghost;
+    slot._current = num;
     return slot;
   }
 
+  function createSlot(char, extraClass) {
+    const slot = document.createElement('span');
+    slot.className = 'odo-slot' + (extraClass ? ' ' + extraClass : '');
+    return initSlotContent(slot, char);
+  }
+
   function updateSlot(slot, newChar, animate, forceRoll = false) {
-    if (!forceRoll && slot.dataset.char === newChar && slot.querySelector('.odo-ghost') && slot.querySelector('.odo-num')) return;
+    let ghost = slot._ghost || slot.querySelector('.odo-ghost');
+    let current = slot._current || slot.querySelector('.odo-num.odo-current');
+    if (!forceRoll && slot.dataset.char === newChar && ghost && current) return;
 
     slot.dataset.char = newChar;
-    let ghost = slot.querySelector('.odo-ghost');
     if (!ghost) {
       ghost = document.createElement('span');
       ghost.className = 'odo-ghost';
@@ -860,8 +980,7 @@ function initClock() {
       slot.insertBefore(ghost, slot.firstChild);
     }
     ghost.textContent = newChar;
-
-    const current = slot.querySelector('.odo-num.odo-current');
+    slot._ghost = ghost;
 
     if (!animate || !current) {
       slot.querySelectorAll('.odo-num').forEach(el => el.remove());
@@ -869,6 +988,7 @@ function initClock() {
       num.className = 'odo-num odo-current';
       num.textContent = newChar;
       slot.appendChild(num);
+      slot._current = num;
       return;
     }
 
@@ -879,13 +999,9 @@ function initClock() {
     incoming.className = 'odo-num odo-incoming';
     incoming.textContent = newChar;
     slot.appendChild(incoming);
+    slot._current = incoming;
 
-    void incoming.offsetWidth;
-
-    requestAnimationFrame(() => {
-      incoming.className = 'odo-num odo-current';
-      current.className = 'odo-num odo-old odo-exit';
-    });
+    queueSlotAnim(incoming, current);
 
     setTimeout(() => {
       if (current.parentNode === slot) {
@@ -895,7 +1011,10 @@ function initClock() {
   }
 
   function syncGroup(containerEl, targetStr, animate, forceRoll = false) {
-    const slots = Array.from(containerEl.querySelectorAll(':scope > .odo-slot'));
+    const slots = [];
+    for (let c = containerEl.firstElementChild; c; c = c.nextElementSibling) {
+      if (!c._exiting && c.classList.contains('odo-slot')) slots.push(c);
+    }
 
     if (slots.length === targetStr.length) {
       for (let i = 0; i < targetStr.length; i++) {
@@ -915,13 +1034,10 @@ function initClock() {
     // Adding leading digit (e.g. 1 digit to 2 digits: "2" -> "02") with top incoming scroll
     if (slots.length < targetStr.length) {
       const lead = createSlot(targetStr[0]);
-      const leadNum = lead.querySelector('.odo-num.odo-current');
+      const leadNum = lead._current;
       if (animate && leadNum) {
         leadNum.className = 'odo-num odo-incoming';
-        void leadNum.offsetWidth;
-        requestAnimationFrame(() => {
-          leadNum.className = 'odo-num odo-current';
-        });
+        queueSlotAnim(leadNum, null);
       }
       containerEl.insertBefore(lead, containerEl.firstChild);
       for (let i = 1; i < targetStr.length; i++) {
@@ -933,7 +1049,8 @@ function initClock() {
     // Removing leading digit (e.g. 2 digits to 1 digit: "02" -> "2") with down exit scroll and width collapse
     if (slots.length > targetStr.length) {
       const exitingSlot = slots[0];
-      const current = exitingSlot.querySelector('.odo-num.odo-current');
+      exitingSlot._exiting = true;
+      const current = exitingSlot._current || exitingSlot.querySelector('.odo-num.odo-current');
       if (current) current.className = 'odo-num odo-old odo-exit';
 
       exitingSlot.style.transition = 'width 0.45s cubic-bezier(0.16, 1, 0.3, 1), padding 0.45s cubic-bezier(0.16, 1, 0.3, 1), margin 0.45s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease';
@@ -985,8 +1102,24 @@ function initClock() {
 
   let isFirstRender = true;
   let previewUntil = 0;
+  let previewTimer = 0;
   const DAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
   const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+
+  function syncColonPhase(now) {
+    if (colonEl) {
+      colonEl.style.animationDelay = '-' + ((now || new Date()).getMilliseconds() / 1000) + 's';
+    }
+  }
+
+  function schedulePreviewRevert() {
+    previewUntil = Date.now() + 5000;
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      previewTimer = 0;
+      if (!document.hidden) updateTime(true);
+    }, 5020);
+  }
 
   function updateTime(animate = true, forceRoll = false) {
     const now = new Date();
@@ -1000,7 +1133,7 @@ function initClock() {
     if (is24Hour) {
       hourStr = String(hours).padStart(2, '0');
       if (shouldAnimate) {
-        const currentNum = ampmEl.querySelector('.odo-num.odo-current');
+        const currentNum = ampmEl._current || ampmEl.querySelector('.odo-num.odo-current');
         if (currentNum) {
           currentNum.className = 'odo-num odo-old odo-exit';
         }
@@ -1013,15 +1146,7 @@ function initClock() {
 
       ampmEl.classList.remove('ampm-hidden');
       if (ampmEl.children.length === 0) {
-        const ghost = document.createElement('span');
-        ghost.className = 'odo-ghost';
-        ghost.setAttribute('aria-hidden', 'true');
-        ghost.textContent = ampmStr;
-        const num = document.createElement('span');
-        num.className = 'odo-num odo-current';
-        num.textContent = ampmStr;
-        ampmEl.dataset.char = ampmStr;
-        ampmEl.append(ghost, num);
+        initSlotContent(ampmEl, ampmStr);
       } else {
         updateSlot(ampmEl, ampmStr, shouldAnimate, forceRoll);
       }
@@ -1041,15 +1166,7 @@ function initClock() {
       if (dateMonthEl) {
         const monthName = MONTHS[now.getMonth()];
         if (dateMonthEl.children.length === 0) {
-          const ghost = document.createElement('span');
-          ghost.className = 'odo-ghost';
-          ghost.setAttribute('aria-hidden', 'true');
-          ghost.textContent = monthName;
-          const num = document.createElement('span');
-          num.className = 'odo-num odo-current';
-          num.textContent = monthName;
-          dateMonthEl.dataset.char = monthName;
-          dateMonthEl.append(ghost, num);
+          initSlotContent(dateMonthEl, monthName);
         } else {
           updateSlot(dateMonthEl, monthName, shouldAnimate);
         }
@@ -1059,10 +1176,12 @@ function initClock() {
       }
     }
 
-    timeEl.setAttribute('aria-label', hourStr + ':' + minutes + (ampmStr ? ' ' + ampmStr : ''));
-    if (colonEl) {
-      colonEl.style.animationDelay = '-' + (now.getMilliseconds() / 1000) + 's';
+    const label = hourStr + ':' + minutes + (ampmStr ? ' ' + ampmStr : '');
+    if (timeEl.dataset.aria !== label) {
+      timeEl.dataset.aria = label;
+      timeEl.setAttribute('aria-label', label);
     }
+    if (isFirstRender) syncColonPhase(now);
     isFirstRender = false;
   }
 
@@ -1071,7 +1190,7 @@ function initClock() {
     let dayOffset = 0;
     dayEl.addEventListener('click', (e) => {
       e.stopPropagation();
-      previewUntil = Date.now() + 5000;
+      schedulePreviewRevert();
       dayOffset = (dayOffset + 1) % DAYS.length;
       const targetDay = DAYS[(new Date().getDay() + dayOffset) % DAYS.length];
       if (daySlot) updateSlot(daySlot, targetDay, true);
@@ -1082,7 +1201,7 @@ function initClock() {
     let dateOffset = 0;
     dateEl.addEventListener('click', (e) => {
       e.stopPropagation();
-      previewUntil = Date.now() + 5000;
+      schedulePreviewRevert();
       dateOffset = (dateOffset + 1) % 31;
       const d = new Date();
       d.setDate(d.getDate() + dateOffset);
@@ -1095,7 +1214,7 @@ function initClock() {
     let yearOffset = 0;
     yearEl.addEventListener('click', (e) => {
       e.stopPropagation();
-      previewUntil = Date.now() + 5000;
+      schedulePreviewRevert();
       yearOffset = (yearOffset + 1) % 10;
       const targetYear = String(new Date().getFullYear() + yearOffset);
       syncGroup(yearEl, targetYear, true);
@@ -1112,16 +1231,20 @@ function initClock() {
 
   let clockTimer = null;
   function scheduleNextTick() {
-    if (clockTimer) clearInterval(clockTimer);
-    clockTimer = setInterval(() => {
+    if (clockTimer) clearTimeout(clockTimer);
+    const now = new Date();
+    const msToNextMin = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 25;
+    clockTimer = setTimeout(() => {
+      clockTimer = null;
       if (document.hidden) return;
       updateTime(true);
-    }, 1000);
+      scheduleNextTick();
+    }, msToNextMin);
   }
 
   pauseClock = function() {
     if (clockTimer) {
-      clearInterval(clockTimer);
+      clearTimeout(clockTimer);
       clockTimer = null;
     }
     if (colonEl) {
@@ -1132,7 +1255,7 @@ function initClock() {
   resumeClock = function() {
     if (colonEl) {
       colonEl.style.animationPlayState = 'running';
-      colonEl.style.animationDelay = '-' + (new Date().getMilliseconds() / 1000) + 's';
+      syncColonPhase();
     }
     updateTime(false);
     scheduleNextTick();
