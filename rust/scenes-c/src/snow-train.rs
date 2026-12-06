@@ -1,0 +1,810 @@
+use crate::common::{
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, N, W,
+};
+
+const MOON_X: f32 = 152.0;
+const MOON_Y: f32 = 15.0;
+const MOON_R: f32 = 7.0;
+const ROOF: usize = 42;
+const LAMP_Y: f32 = 47.0;
+const SPEED: f32 = 7.0;
+const LEN: f32 = 156.0;
+const MOUTH: f32 = 185.0;
+const PERIOD: f32 = MOUTH + LEN + 40.0;
+
+const CW: usize = 600;
+const CH: usize = 40;
+
+const SKY: u8 = 0;
+const FAR: u8 = 1;
+const STONE: u8 = 2;
+const CAP: u8 = 3;
+const FRONT: u8 = 4;
+const RIVER: u8 = 5;
+const PANE: u8 = 6;
+const MOUTH_K: u8 = 7;
+
+const PALETTE: [u32; 31] = [
+    0x0c1428, 0x121d38, 0x19284a, 0x22345e, 0x2d4374, 0x3b548a, 0x4d68a0, 0x6480b4,
+    0x7f99c6, 0x9db3d6, 0xbccde4, 0xd9e4f1, 0xf1f5fb,
+    0xffe7b0, 0xffc56e, 0xf29a3c, 0xb8642a, 0x6e3a22,
+    0x3e1420, 0x6a1e26, 0x9a2c2e, 0xff4a3d,
+    0x0b1a1e, 0x11262a, 0x1a3436, 0x26474a,
+    0x1e2230, 0x2c3242, 0x3e4658, 0x586276, 0x7c8698,
+];
+
+#[inline]
+fn ground_y(x: f32) -> f32 {
+    (80.0 + 8.0 * smooth(0.0, 48.0, x))
+        .min(88.0 - 39.0 * smooth(104.0, 172.0, x) - 30.0 * smooth(170.0, 200.0, x))
+        + 1.6 * (fbm(x * 0.09, 2.3, 3) - 0.5)
+}
+
+#[inline]
+fn ridge_y(x: f32) -> f32 {
+    let d1 = (x - 52.0) / 30.0;
+    let d2 = (x - 118.0) / 16.0;
+    let d3 = (x - 178.0) / 22.0;
+    34.0 - 18.0 * (-d1 * d1).exp() - 9.0 * (-d2 * d2).exp() - 5.0 * (-d3 * d3).exp()
+        + 7.0 * (fbm(x * 0.06, 0.5, 4) - 0.5)
+        + 2.5 * (fbm(x * 0.3, 4.5, 2) - 0.5)
+}
+
+#[inline]
+fn woods_y(x: f32) -> f32 {
+    76.0 + 6.0 * (fbm(x * 0.04, 7.1, 3) - 0.5) - 6.0 * smooth(40.0, 0.0, x) - 6.0 * smooth(110.0, 160.0, x)
+}
+
+#[inline]
+fn river_y(x: f32) -> f32 {
+    93.5 + 1.8 * (x * 0.045 + 0.6).sin() + 0.8 * (x * 0.13).sin()
+}
+
+#[inline]
+fn river_w(x: f32) -> f32 {
+    2.4 + 0.8 * (x * 0.07 + 2.0).sin()
+}
+
+#[inline]
+fn pine(x: i32, y: f32, cx: f32, base: f32, h: f32, w: f32) -> u8 {
+    let dy = y - (base - h);
+    if dy < 0.0 || dy > h {
+        return 0;
+    }
+    let dx = x as f32 + 0.5 - cx;
+    if dy > h - 1.5 {
+        return if dx.abs() < 0.6 { 1 } else { 0 };
+    }
+    let tiers = (h / 4.0).round().max(2.0);
+    let tier = (dy / (h - 1.5)) * tiers;
+    let local = tier - tier.floor();
+    let hw = w * ((tier.floor() + 0.35 + 0.65 * local) / tiers) + 0.35;
+    if dx.abs() > hw {
+        return 0;
+    }
+    let top = local < 0.3 && dx.abs() > hw * 0.35;
+    let lee = dx > hw * 0.45 && hash(x * 3 + 1, y as i32 * 7) > 0.45;
+    if top || lee || dy < 1.2 {
+        2
+    } else {
+        1
+    }
+}
+
+#[inline]
+fn relief(x: f32, y: f32) -> f32 {
+    let n = fbm(x * 0.05 + y * 0.03, y * 0.11, 4);
+    1.0 - (2.0 * n - 1.0).abs()
+}
+
+#[inline]
+fn windows(u: f32) -> f32 {
+    if u < 0.0 || u >= LEN {
+        return 0.0;
+    }
+    if u < 26.0 {
+        return if u > 8.0 && u < 12.0 { 0.4 } else { 0.0 };
+    }
+    let c = (u - 28.0) % 26.0;
+    if u >= 28.0 && c >= 2.0 && c < 22.0 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+struct SnowSeed {
+    x0: f32,
+    y0: f32,
+    ph: f32,
+    sp: f32,
+}
+
+struct SnowLayer {
+    fall: f32,
+    sway: f32,
+    big: bool,
+    v: f32,
+    front: bool,
+    seeds: Vec<SnowSeed>,
+}
+
+pub struct SnowTrain {
+    lut: PaletteLut,
+    kind: Vec<u8>,
+    br: Vec<f32>,
+    bg: Vec<f32>,
+    bb: Vec<f32>,
+    flo: Vec<f32>,
+    chimneys: Vec<(f32, f32)>,
+    cloud: Vec<f32>,
+    layers: Vec<SnowLayer>,
+    back: Vec<f32>,
+    front: Vec<f32>,
+}
+
+impl SnowTrain {
+    pub fn new() -> Self {
+        let mut kind = vec![0u8; N];
+        let mut br = vec![0.0f32; N];
+        let mut bg = vec![0.0f32; N];
+        let mut bb = vec![0.0f32; N];
+        let mut flo = vec![0.0f32; N];
+
+        let mut set = |k: usize, kd: u8, r: f32, g: f32, b: f32, f: f32| {
+            kind[k] = kd;
+            br[k] = r;
+            bg[k] = g;
+            bb[k] = b;
+            flo[k] = f;
+        };
+
+        let mut g_arr = vec![0.0f32; W + 1];
+        let mut r_arr = vec![0.0f32; W + 1];
+        let mut b_arr = vec![0.0f32; W + 1];
+        for x in 0..=W {
+            g_arr[x] = ground_y(x as f32 + 0.5);
+            r_arr[x] = ridge_y(x as f32 + 0.5);
+            b_arr[x] = woods_y(x as f32 + 0.5);
+        }
+
+        for r in 0..H {
+            let y = r as f32 + 0.5;
+            let v = y / 50.0;
+            for x in 0..W {
+                let k = r * W + x;
+                let dmx = x as f32 + 0.5 - MOON_X;
+                let dmy = y - MOON_Y;
+                let dm = dmx.hypot(dmy);
+                let halo = (-dm / 26.0).exp() * 0.3 + (-dm / 10.0).exp() * 0.4;
+                let veil = 0.88 + 0.24 * fbm(x as f32 * 0.05, y * 0.08, 3);
+                set(
+                    k,
+                    SKY,
+                    (0.015 + 0.06 * v * v) * veil + 0.26 * halo,
+                    (0.025 + 0.08 * v * v) * veil + 0.31 * halo,
+                    (0.06 + 0.15 * v * v) * veil + 0.38 * halo,
+                    0.04,
+                );
+
+                if y >= r_arr[x] {
+                    let depth = y - r_arr[x];
+                    let fall = (r_arr[(x + 3).min(W)] - r_arr[x.saturating_sub(3)]) / 6.0;
+                    let h0 = relief(x as f32, y);
+                    let face = clamp01(0.45 + fall * 1.6 + 5.0 * (h0 - relief(x as f32 + 1.3, y - 0.9)));
+                    let streak = noise(x as f32 * 0.3 + y * 0.12, y * 0.05);
+                    let rim = smooth(2.0, 0.0, depth) * 0.45;
+                    let s = ((0.16 + 0.95 * face * face) * (0.7 + 0.45 * streak) + rim) * (1.0 - 0.75 * smooth(7.0, 22.0, depth));
+                    let mist = smooth(36.0, 52.0, y);
+                    set(
+                        k,
+                        FAR,
+                        mix(0.52 * s, 0.3, mist * 0.92),
+                        mix(0.62 * s, 0.38, mist * 0.92),
+                        mix(0.88 * s, 0.57, mist * 0.92),
+                        0.12,
+                    );
+                }
+                if y >= b_arr[x] {
+                    let fleck = if hash(x as i32 * 5 + 3, r as i32 * 9 + 1) > 0.8 { 1.0 } else { 0.0 };
+                    let deep = smooth(b_arr[x], b_arr[x] + 10.0, y);
+                    let n = fbm(x as f32 * 0.2, y * 0.3, 2);
+                    let m = 0.5 * (1.0 - deep);
+                    set(
+                        k,
+                        FAR,
+                        mix(0.03 + 0.2 * fleck * n, 0.2, m),
+                        mix(0.06 + 0.25 * fleck * n, 0.26, m),
+                        mix(0.09 + 0.36 * fleck * n, 0.4, m),
+                        0.05,
+                    );
+                }
+            }
+        }
+
+        let mut x_cur = -2.0f32;
+        while x_cur < W as f32 + 2.0 {
+            let cx = x_cur + hash((x_cur * 7.0) as i32, 22);
+            let base = woods_y(cx) + 3.0;
+            let h = 4.0 + hash((cx * 11.0) as i32, 23) * 5.0;
+            let w = 1.3 + hash((cx * 5.0) as i32, 24) * 1.0;
+            let r0 = (base - h).floor().max(0.0) as usize;
+            let r1 = ((base + 1.0) as usize).min(H);
+            let x0 = (cx - w - 1.0).floor().max(0.0) as usize;
+            let x1 = ((cx + w + 1.0) as usize).min(W);
+            for r in r0..r1 {
+                for xx in x0..x1 {
+                    let p = pine(xx as i32, r as f32 + 0.5, cx, base, h, w);
+                    if p == 0 {
+                        continue;
+                    }
+                    let m = 0.45f32;
+                    if p == 2 {
+                        set(r * W + xx, FAR, mix(0.32, 0.22, m), mix(0.4, 0.28, m), mix(0.58, 0.42, m), 0.1);
+                    } else {
+                        set(r * W + xx, FAR, mix(0.05, 0.2, m * 0.6), mix(0.09, 0.26, m * 0.6), mix(0.11, 0.4, m * 0.6), 0.08);
+                    }
+                }
+            }
+            x_cur += 1.6 + hash((x_cur * 13.0) as i32, 21) * 1.8;
+        }
+
+        for r in 0..H {
+            let y = r as f32 + 0.5;
+            for x in 0..W {
+                let k = r * W + x;
+                let g = g_arr[x];
+                if x < 176 && y >= 49.0 && y < g + 0.5 {
+                    let i = ((x as f32 + 0.5 - 8.0) / 20.0).round();
+                    let dx = x as f32 + 0.5 - (8.0 + 20.0 * i);
+                    let hw = 7.0 - (y - 66.0).max(0.0) * 0.05;
+                    let dy66 = y - 66.0;
+                    let open = y > 59.0 && (if y < 66.0 { dx * dx + dy66 * dy66 < 49.0 } else { dx.abs() < hw });
+                    if !open {
+                        let course = (r as i32 - 49).div_euclid(3);
+                        let bx = (x as i32 + (course & 1) * 3).div_euclid(6);
+                        let mortar = (r - 49) % 3 == 0 || (x + ((course & 1) as usize) * 3) % 6 == 0;
+                        let mut s = 0.55 + 0.4 * hash(bx, course) + 0.25 * fbm(x as f32 * 0.3, y * 0.3, 2);
+                        if mortar {
+                            s *= 0.6;
+                        }
+                        let ring = y > 57.0 && y < 67.0 && dx.hypot(dy66) < 9.2 && dx.abs() < 9.0;
+                        if ring {
+                            s *= 1.3;
+                        }
+                        let lim = if y < 66.0 { (49.0 - dy66 * dy66).max(0.0).sqrt() } else { hw };
+                        if y >= 59.0 && dx.abs() > lim - 0.1 && dx < 0.0 && dx > -hw - 1.5 {
+                            s *= 1.6;
+                        }
+                        let mist = smooth(62.0, 92.0, y) * 0.2;
+                        let mut cr = mix(0.07 * s, 0.16, mist);
+                        let mut cg = mix(0.085 * s, 0.2, mist);
+                        let mut cb = mix(0.13 * s, 0.3, mist);
+                        let mut kd = STONE;
+                        if r == 49 {
+                            let n = 0.85 + 0.15 * hash(x as i32, 77);
+                            cr = 0.62 * n;
+                            cg = 0.7 * n;
+                            cb = 0.86 * n;
+                            kd = CAP;
+                        } else if r == 53 || r == 66 {
+                            let n = if hash(x as i32 * 3, r as i32) > 0.3 { 1.0 } else { 0.5 };
+                            cr = 0.5 * n;
+                            cg = 0.58 * n;
+                            cb = 0.76 * n;
+                        } else if r == 54 {
+                            cr *= 0.45;
+                            cg *= 0.45;
+                            cb *= 0.5;
+                        }
+                        set(k, kd, cr, cg, cb, if kd == CAP { 0.12 } else { 0.03 });
+                    }
+                }
+                if y >= g {
+                    let slope = g_arr[(x + 1).min(W)] - g;
+                    let face = clamp01(0.5 + slope * 1.4);
+                    let crest = (-(y - g) / 2.5).exp() * 0.18;
+                    let ripple = 0.06 * (x as f32 * 0.35 + y * 1.1 + fbm(x as f32 * 0.05, y * 0.05, 2) * 9.0).sin();
+                    let s = 0.12 + 0.24 * fbm(x as f32 * 0.07, y * 0.12, 4) + 0.34 * face + 1.8 * crest + ripple;
+                    set(k, FRONT, 0.42 * s, 0.53 * s, 0.82 * s, 0.1);
+                    let ry = river_y(x as f32 + 0.5);
+                    let rw = river_w(x as f32 + 0.5);
+                    if (y - ry).abs() < rw && y > g + 2.0 {
+                        let n = fbm(x as f32 * 0.12, y * 0.7, 3);
+                        let crack = if (noise(x as f32 * 0.22, y * 0.9) - 0.5).abs() < 0.035 { 0.18 } else { 0.0 };
+                        let edge = smooth(rw, rw - 1.2, (y - ry).abs());
+                        set(
+                            k,
+                            RIVER,
+                            (0.2 + 0.16 * n + crack) * edge + 0.4 * (1.0 - edge),
+                            (0.28 + 0.2 * n + crack) * edge + 0.46 * (1.0 - edge),
+                            (0.44 + 0.24 * n + crack) * edge + 0.62 * (1.0 - edge),
+                            0.16,
+                        );
+                    }
+                    if y > 98.0 + 1.5 * noise(x as f32 * 0.1, 3.0) {
+                        set(k, FRONT, 0.22, 0.27, 0.4, 0.12);
+                    }
+                }
+                if x >= 174 && x < 189 && y >= 35.0 && y < 53.0 {
+                    let dx = x as f32 + 0.5 - 181.5;
+                    let dy45 = y - 45.0;
+                    let open = (if y >= 45.0 { dx.abs() < 4.5 } else { dx * dx + dy45 * dy45 < 20.25 }) && y < 52.5;
+                    if open {
+                        set(k, MOUTH_K, 0.015, 0.015, 0.03, 0.0);
+                    } else if r == 35 {
+                        set(k, CAP, 0.62, 0.7, 0.86, 0.12);
+                    } else {
+                        let ring = dx.hypot(dy45) < 6.2 && y < 46.0;
+                        let mortar = (r - 35) % 3 == 0 || (x + ((r / 3) & 1) * 3) % 5 == 0;
+                        let s = (0.5 + 0.3 * hash((x >> 2) as i32, (r / 3) as i32))
+                            * (if mortar { 0.75 } else { 1.0 })
+                            * (if ring { 1.2 } else { 1.0 });
+                        set(k, STONE, 0.21 * s, 0.24 * s, 0.32 * s, 0.12);
+                    }
+                }
+            }
+        }
+
+        let mut chimneys = Vec::new();
+        let mut panes = Vec::new();
+        for &(x0, w) in &[(115usize, 10usize), (128, 9), (141, 10)] {
+            let mut base_f = 0.0f32;
+            for x in x0..=(x0 + w) {
+                base_f = base_f.max(g_arr[x]);
+            }
+            let base = base_f.round() as usize + 1;
+            for r in (base - 9)..=base {
+                let y = r as f32 + 0.5;
+                for x in (x0 - 1)..=(x0 + w + 1) {
+                    let k = r * W + x;
+                    if r > base - 5 && x >= x0 && x <= x0 + w {
+                        let s = 0.6 + 0.4 * hash(x as i32, r as i32 * 3);
+                        set(k, FRONT, 0.06 * s, 0.065 * s, 0.09 * s, 0.02);
+                        if (x == x0 + 2 || x == x0 + 3 || x == x0 + w - 3 || x == x0 + w - 2) && r >= base - 3 && r <= base - 2 {
+                            set(k, PANE, 1.0, 0.74, 0.34, 0.3);
+                            panes.push((x as f32 + 0.5, y));
+                        }
+                        if r == base && hash(x as i32, 91) > 0.4 {
+                            set(k, FRONT, 0.5, 0.58, 0.78, 0.2);
+                        }
+                    } else if r <= base - 5 {
+                        let half = (w as f32 / 2.0 + 1.5) * ((y - (base as f32 - 9.0)) / 4.5);
+                        let cx = x0 as f32 + w as f32 / 2.0 + 0.5;
+                        if (x as f32 + 0.5 - cx).abs() <= half {
+                            let lit = if x as f32 + 0.5 > cx { 1.0 } else { 0.82 };
+                            set(k, FRONT, 0.84 * lit, 0.89 * lit, 1.0 * lit, 0.3);
+                            if r == base - 5 {
+                                set(k, FRONT, 0.05, 0.05, 0.08, 0.02);
+                            }
+                        }
+                    }
+                }
+            }
+            let cx = x0 + w - 2;
+            for r in (base - 10)..(base - 7) {
+                set(r * W + cx, FRONT, 0.14, 0.1, 0.1, 0.08);
+            }
+            set((base - 10) * W + cx, FRONT, 0.6, 0.68, 0.86, 0.2);
+            chimneys.push((cx as f32 + 0.5, (base - 10) as f32));
+        }
+
+        let mut trees: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut plant = |from: f32, to: f32, gap: f32, h_min: f32, h_max: f32, seed: i32| {
+            let mut x = from;
+            while x < to {
+                if !(x > 114.0 && x < 156.0) {
+                    let h = h_min + hash((x * 3.0) as i32, seed + 1) * (h_max - h_min);
+                    let idx = (x.round() as i32).clamp(0, W as i32) as usize;
+                    trees.push((x, g_arr[idx] + 1.5, h, h * 0.36));
+                }
+                x += gap + hash((x * 7.0) as i32, seed) * gap;
+            }
+        };
+        plant(26.0, 70.0, 3.5, 6.0, 11.0, 40);
+        plant(102.0, 174.0, 3.0, 6.0, 12.0, 50);
+        plant(189.0, 203.0, 3.0, 8.0, 14.0, 60);
+        for i in 0..150 {
+            let x = hash(i, 71) * 206.0 - 3.0;
+            let idx = (x.round() as i32).clamp(0, W as i32) as usize;
+            let g = g_arr[idx];
+            let base = g + 4.0 + hash(i, 72) * (93.0 - g);
+            if base > 91.0
+                || (x > 108.0 && x < 156.0 && base < g + 14.0)
+                || (x < 96.0 && x > 40.0)
+                || (x > 170.0 && x < 192.0 && base < 56.0)
+            {
+                continue;
+            }
+            let h = 5.0 + hash(i, 73) * 5.0;
+            trees.push((x, base, h, h * 0.38));
+        }
+        trees.push((112.0, g_arr[112] + 1.5, 12.0, 4.2));
+        trees.push((158.0, g_arr[158] + 1.5, 10.0, 3.6));
+        trees.push((161.0, g_arr[161] + 1.5, 13.0, 4.5));
+        trees.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        trees.push((8.0, 104.0, 40.0, 11.0));
+        trees.push((25.0, 103.0, 28.0, 8.0));
+        trees.push((-2.0, 102.0, 22.0, 7.0));
+
+        for &(cx, base, h, w) in &trees {
+            let big = h > 20.0;
+            let r0 = (base - h).floor().max(0.0) as usize;
+            let r1 = (base + 1.0).min(H as f32) as usize;
+            let x0 = (cx - w - 1.0).floor().max(0.0) as usize;
+            let x1 = (cx + w + 1.0).min(W as f32) as usize;
+            for r in r0..r1 {
+                for x in x0..x1 {
+                    let p = pine(x as i32, r as f32 + 0.5, cx, base, h, w);
+                    if p == 0 {
+                        continue;
+                    }
+                    let k = r * W + x;
+                    if p == 2 {
+                        let s = if big { 0.75 } else { 0.9 + 0.2 * hash(x as i32, r as i32) };
+                        set(k, FRONT, 0.66 * s, 0.74 * s, 0.94 * s, 0.2);
+                    } else {
+                        let s = if big { 0.5 } else { 0.7 + 0.5 * hash(x as i32 * 3, r as i32) };
+                        set(k, FRONT, 0.04 * s, 0.1 * s, 0.11 * s, 0.05);
+                    }
+                }
+            }
+        }
+
+        for r in 0..H {
+            for x in 100..160 {
+                let k = r * W + x;
+                if kind[k] != FRONT || bb[k] < 0.15 {
+                    continue;
+                }
+                let mut a = 0.0f32;
+                for &(px, py) in &panes {
+                    let d = (x as f32 + 0.5 - px).hypot((r as f32 + 0.5 - py) * 1.3);
+                    a += (-d / 1.5).exp() * 0.2;
+                }
+                br[k] += a;
+                bg[k] += a * 0.6;
+                bb[k] += a * 0.22;
+            }
+        }
+
+        let mut cloud = vec![0.0f32; CW * CH];
+        for r in 0..CH {
+            let y = r as f32 + 0.5;
+            for x in 0..CW {
+                let q = fbm_wrap(x as f32 * 0.006, y * 0.04, 3, (CW as f32 * 0.006) as i32, 0);
+                let d = fbm_wrap(x as f32 * 0.014 + q * 2.0, y * 0.09 + q, 5, (CW as f32 * 0.014) as i32, 0);
+                cloud[r * CW + x] =
+                    smooth(0.5, 0.68, d + 0.06 * (y * 0.35).sin()) * smooth(2.0, 10.0, y) * smooth(CH as f32, 24.0, y);
+            }
+        }
+
+        let specs = [
+            (420usize, 2.4f32, 0.7f32, false, 0.24f32, false),
+            (200, 5.0, 1.3, false, 0.55, true),
+            (60, 9.5, 2.4, true, 0.95, true),
+        ];
+        let layers = specs
+            .iter()
+            .enumerate()
+            .map(|(li, &(n, fall, sway, big, v, front))| SnowLayer {
+                fall,
+                sway,
+                big,
+                v,
+                front,
+                seeds: (0..n)
+                    .map(|i| SnowSeed {
+                        x0: hash(i as i32, li as i32 * 31 + 1) * W as f32,
+                        y0: hash(i as i32, li as i32 * 31 + 2) * (H as f32 + 6.0),
+                        ph: hash(i as i32, li as i32 * 31 + 3) * 6.28,
+                        sp: 0.6 + hash(i as i32, li as i32 * 31 + 4) * 0.8,
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        Self {
+            lut: PaletteLut::new(&PALETTE),
+            kind,
+            br,
+            bg,
+            bb,
+            flo,
+            chimneys,
+            cloud,
+            layers,
+            back: vec![0.0f32; N],
+            front: vec![0.0f32; N],
+        }
+    }
+
+    #[inline]
+    fn put_flake(buf: &mut [f32], x: i32, r: i32, v: f32) {
+        if r < 0 || r >= H as i32 {
+            return;
+        }
+        let xi = x.rem_euclid(W as i32) as usize;
+        let k = r as usize * W + xi;
+        if v > buf[k] {
+            buf[k] = v;
+        }
+    }
+
+    pub fn render(&mut self, t: f32, cells: &mut [u8]) {
+        let f_pos = MOUTH - (SPEED * t + 135.0).rem_euclid(PERIOD);
+        let drift = t * 1.1;
+        self.back.fill(0.0);
+        self.front.fill(0.0);
+
+        for l in &self.layers {
+            let buf = if l.front { &mut self.front } else { &mut self.back };
+            for s in &l.seeds {
+                let y = (s.y0 + l.fall * s.sp * t).rem_euclid(H as f32 + 6.0) - 3.0;
+                let x = s.x0 - 0.4 * l.fall * s.sp * t + l.sway * (t * 0.9 * s.sp + s.ph).sin();
+                let xi = x.round() as i32;
+                let ri = y.round() as i32;
+                Self::put_flake(buf, xi, ri, l.v);
+                if l.big {
+                    Self::put_flake(buf, xi - 1, ri, l.v * 0.45);
+                    Self::put_flake(buf, xi + 1, ri, l.v * 0.45);
+                    Self::put_flake(buf, xi, ri - 1, l.v * 0.45);
+                    Self::put_flake(buf, xi, ri + 1, l.v * 0.45);
+                }
+            }
+        }
+
+        for r in 0..H {
+            let y = r as f32 + 0.5;
+            for x in 0..W {
+                let k = r * W + x;
+                let m = self.kind[k];
+                let mut cr = self.br[k];
+                let mut cg = self.bg[k];
+                let mut cbl = self.bb[k];
+                let mut floor = self.flo[k];
+                let mut fade = 1.0f32;
+
+                if m == SKY {
+                    let dmx = x as f32 + 0.5 - MOON_X;
+                    let dmy = y - MOON_Y;
+                    let dm = dmx.hypot(dmy);
+                    let mut c = 0.0f32;
+                    if r < CH {
+                        let sx = x as f32 + drift;
+                        let ix_f = sx.floor();
+                        let fx = sx - ix_f;
+                        let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
+                        let i0 = r * CW + ix;
+                        let i1 = r * CW + ((ix + 1) % CW);
+                        c = self.cloud[i0] + (self.cloud[i1] - self.cloud[i0]) * fx;
+                    }
+                    if dm < MOON_R {
+                        let face = 0.84 + 0.16 * fbm(x as f32 * 0.45, y * 0.45, 2);
+                        let a = (1.0 - c * 0.55) * smooth(MOON_R, MOON_R - 1.0, dm);
+                        cr = mix(cr, 0.97 * face, a);
+                        cg = mix(cg, 0.97 * face, a);
+                        cbl = mix(cbl, 1.0 * face, a);
+                    } else if c < 0.1 && hash(x as i32, r as i32 * 3 + 11) > 0.984 {
+                        let tw = 0.6 + 0.4 * (t * (1.5 + hash(x as i32, r as i32) * 3.0) + hash(r as i32, x as i32) * 6.28).sin();
+                        let s = (0.45 + 0.5 * tw) * smooth(48.0, 18.0, y);
+                        cr = cr.max(s * 0.9);
+                        cg = cg.max(s * 0.93);
+                        cbl = cbl.max(s);
+                    }
+                    if c > 0.01 {
+                        let near = (-dm / 24.0).exp();
+                        let b = 0.35 + 0.9 * near;
+                        let a = c * (0.6 + 0.35 * near);
+                        cr = mix(cr, 0.32 * b + 0.06, a);
+                        cg = mix(cg, 0.38 * b + 0.07, a);
+                        cbl = mix(cbl, 0.52 * b + 0.12, a);
+                    }
+                } else if m == RIVER {
+                    let rd = (x as f32 + 0.5 - MOON_X) / 5.0;
+                    let road = (-rd * rd).exp();
+                    let spark = if hash(x as i32 * 7 + (t * 3.0) as i32, r as i32 * 5) > 0.93 { 1.0 } else { 0.0 };
+                    cr += road * (0.25 + 0.6 * spark);
+                    cg += road * (0.28 + 0.6 * spark);
+                    cbl += road * (0.32 + 0.6 * spark);
+                    let u = x as f32 + 0.5 - f_pos;
+                    if (x as f32) < MOUTH {
+                        let pane = if (u - 30.0).rem_euclid(4.0) < 2.6 { 1.0 } else { 0.25 };
+                        let lit = windows(u)
+                            * pane
+                            * (0.35 + 0.65 * noise(x as f32 * 0.5, y * 1.8))
+                            * smooth(river_w(x as f32 + 0.5) + 0.3, 0.5, (y - river_y(x as f32 + 0.5)).abs());
+                        cr += 0.95 * lit;
+                        cg += 0.6 * lit;
+                        cbl += 0.22 * lit;
+                        let ld = (u + 10.0) / 9.0;
+                        let lamp = (-ld * ld).exp() * 0.5 * if f_pos < MOUTH { 1.0 } else { 0.0 };
+                        cr += lamp;
+                        cg += lamp * 0.9;
+                        cbl += lamp * 0.7;
+                    }
+                } else if m == PANE {
+                    let g = 0.85 + 0.15 * (t * 2.3 + x as f32 * 1.7).sin();
+                    cr = g;
+                    cg = 0.72 * g;
+                    cbl = 0.32 * g;
+                }
+
+                let u = x as f32 + 0.5 - f_pos;
+                if r >= ROOF && r < 49 && u >= 0.0 && u < LEN && (x as f32) < MOUTH && (m == SKY || m == FAR || m == MOUTH_K) {
+                    let mut tr = -1.0f32;
+                    let mut tg = 0.0f32;
+                    let mut tb = 0.0f32;
+                    if u < 26.0 {
+                        let nose = (48 - r) as f32 * 0.85;
+                        if u >= nose {
+                            let s = if r == 43 { 1.25 } else { 1.0 };
+                            tr = 0.46 * s;
+                            tg = 0.09 * s;
+                            tb = 0.1 * s;
+                            if r == ROOF {
+                                tr = 0.66;
+                                tg = 0.73;
+                                tb = 0.9;
+                            }
+                            if r >= 43 && r <= 44 && u < nose + 3.5 {
+                                tr = 0.12;
+                                tg = 0.1;
+                                tb = 0.14;
+                            }
+                            if r >= 43 && r <= 45 && u > 8.5 && u < 11.5 {
+                                tr = 0.8;
+                                tg = 0.52;
+                                tb = 0.22;
+                            }
+                            if r == 46 {
+                                tr = 0.62;
+                                tg = 0.56;
+                                tb = 0.5;
+                            }
+                            if r == 47 && u < 1.6 {
+                                tr = 1.0;
+                                tg = 0.97;
+                                tb = 0.85;
+                            }
+                        }
+                    } else if u >= 28.0 {
+                        let c = (u - 28.0) % 26.0;
+                        if c < 24.0 {
+                            tr = 0.42;
+                            tg = 0.08;
+                            tb = 0.09;
+                            if r == 43 {
+                                tr = 0.54;
+                                tg = 0.11;
+                                tb = 0.12;
+                            }
+                            if r == ROOF {
+                                if c < 0.9 || c > 23.1 {
+                                    tr = -1.0;
+                                } else {
+                                    tr = 0.66;
+                                    tg = 0.73;
+                                    tb = 0.9;
+                                }
+                            } else if (r == 44 || r == 45) && c >= 2.0 && c < 22.0 && (c - 2.0) % 4.0 < 2.6 {
+                                let wi = ((u - 28.0) / 4.0).floor() as i32;
+                                let dim = if hash(wi, 5) < 0.12 { 0.45 } else { 1.0 };
+                                let who = if hash(wi, 6) < 0.3 && r == 45 && (c - 2.0) % 4.0 < 1.3 { 0.55 } else { 1.0 };
+                                let g = (0.9 + 0.1 * (t * 1.3 + wi as f32).sin()) * dim * who;
+                                tr = g;
+                                tg = 0.72 * g;
+                                tb = 0.34 * g;
+                            } else if r == 46 {
+                                tr = 0.62;
+                                tg = 0.56;
+                                tb = 0.5;
+                            } else if r >= 47 {
+                                tr = 0.24;
+                                tg = 0.05;
+                                tb = 0.07;
+                            }
+                            if u > LEN - 1.5 && r == 47 {
+                                tr = 1.0;
+                                tg = 0.25;
+                                tb = 0.2;
+                            }
+                        } else if r == 46 || r == 47 {
+                            tr = 0.04;
+                            tg = 0.04;
+                            tb = 0.06;
+                        }
+                    }
+                    if tr >= 0.0 {
+                        let dark = if m == MOUTH_K || x > 176 { 0.35 } else { 1.0 };
+                        cr = tr * dark;
+                        cg = tg * dark;
+                        cbl = tb * dark;
+                        floor = 0.1;
+                    }
+                }
+
+                let mut beam = 0.0f32;
+                if f_pos < MOUTH + 30.0 && r > 28 && r < 66 && m != FRONT && !(m == STONE && x >= 174) {
+                    let lx = f_pos.min(176.0);
+                    let a = lx - (x as f32 + 0.5);
+                    if a > 0.0 {
+                        let sp = 0.8 + a * 0.2;
+                        let py = y - LAMP_Y - 0.5 - a * 0.03;
+                        let p1 = py / sp;
+                        let p2 = py / (sp * 2.6);
+                        beam = (-a / 60.0).exp() * ((-p1 * p1).exp() + 0.18 * (-p2 * p2).exp()) * (1.0 - (-a / 2.0).exp());
+                    }
+                    let dx = x as f32 + 0.5 - f_pos;
+                    let dy = y - LAMP_Y - 0.5;
+                    let d = dx.hypot(dy);
+                    let glow = if f_pos < 177.0 {
+                        (-d / 1.6).exp() * 0.8 + (-d / 7.0).exp() * 0.25
+                    } else {
+                        0.0
+                    };
+                    let on = beam * (if m == CAP { 1.2 } else { 0.6 }) + glow;
+                    cr += on;
+                    cg += on * 0.92;
+                    cbl += on * 0.74;
+                }
+
+                let mut spill = 0.0f32;
+                if r > 34 && r < 52 && (x as f32) < MOUTH {
+                    let wu = windows(u) + 0.5 * (windows(u - 2.0) + windows(u + 2.0));
+                    if wu > 0.0 {
+                        spill = wu
+                            * if r == 49 {
+                                0.35
+                            } else if r < ROOF {
+                                (-(ROOF as f32 - r as f32) / 2.2).exp() * 0.12
+                            } else {
+                                0.0
+                            };
+                        cr += spill;
+                        cg += spill * 0.62;
+                        cbl += spill * 0.26;
+                    }
+                }
+
+                if x > 70 && x < 152 && r > 24 && r < 80 {
+                    let mut s = 0.0f32;
+                    for &(sx, sy) in &self.chimneys {
+                        let up = sy - y;
+                        if up < 0.0 || up > 30.0 {
+                            continue;
+                        }
+                        let cx = sx - up * 0.3 - up * up * 0.012
+                            + 2.4 * (noise(up * 0.15 - t * 0.6, sx) - 0.5) * (up / 6.0).min(1.0);
+                        let wd = 0.9 + up * 0.2;
+                        let n = 0.45 + 0.55 * noise(x as f32 * 0.22 + t * 0.4, y * 0.3 + t * 0.9);
+                        let dxw = (x as f32 + 0.5 - cx) / wd;
+                        s += (-dxw * dxw).exp() * (-up / 13.0).exp() * n;
+                    }
+                    if s > 0.01 {
+                        let a = (s * 1.4).min(0.8);
+                        cr = mix(cr, 0.56, a);
+                        cg = mix(cg, 0.6, a);
+                        cbl = mix(cbl, 0.74, a);
+                    }
+                }
+
+                let mut flake = if m == SKY || m == FAR { self.back[k] } else { 0.0 };
+                if self.front[k] > flake {
+                    flake = self.front[k];
+                }
+                if flake > 0.0 {
+                    let hot = beam * 4.0 + spill * 3.0;
+                    cr += flake * (0.62 + hot);
+                    cg += flake * (0.68 + hot * 0.86);
+                    cbl += flake * (0.82 + hot * 0.6);
+                }
+
+                if r > 92 {
+                    fade = smooth(H as f32 + 2.0, H as f32 - 8.0, y);
+                }
+                write_halftone(cells, &mut self.lut, k, r, x, cr, cg, cbl, floor, fade, false);
+            }
+        }
+    }
+}

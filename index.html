@@ -15,6 +15,10 @@
   /* ภาพเต็มหน้าต่างเบราว์เซอร์ (ขยายให้ใหญ่ที่สุดโดยไม่ตัดภาพ) */
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block;
     object-fit: contain; background: #141518; }
+  #webgl-view {
+    display: none;
+    background: #141518;
+  }
   #theme-view {
     display: none;
     width: 100vw !important;
@@ -513,6 +517,7 @@
 </style>
 </head>
 <body>
+<canvas id="webgl-view" aria-label="ASCII Wallpaper"></canvas>
 <canvas id="view" aria-label="อัศวิน ASCII กับผ้าคลุมสีแดงที่ปลิวตามลม"></canvas>
 <canvas id="theme-view" aria-label="ASCII Scene Wallpaper"></canvas>
 
@@ -1004,8 +1009,56 @@ try {
   if (savedTheme) activeTheme = savedTheme;
 } catch (e) {}
 
+let wasmModeActive = false;
+let wasmRafId = null;
+let wasmIsRunning = false;
+let wasmLastDraw = -1e9;
+let wasmRenderFn = null;
+let wasmFps = FPS;
+let wasmResizeFn = null;
+
 function shouldRun() {
-  return activeTheme === "ascii-knight" && isDocVisible && isIntersecting && isWallpaperActive && !document.hidden;
+  return !wasmModeActive && activeTheme === "ascii-knight" && isDocVisible && isIntersecting && isWallpaperActive && !document.hidden;
+}
+
+function shouldRunWasm() {
+  return wasmModeActive && !!wasmRenderFn && isDocVisible && isIntersecting && isWallpaperActive && !document.hidden;
+}
+
+function wasmTick(now) {
+  if (!shouldRunWasm()) {
+    stopWasmLoop();
+    return;
+  }
+  if (now - wasmLastDraw >= 1000 / wasmFps - 2) {
+    wasmLastDraw = now;
+    wasmRenderFn((now - t0) / 1000);
+  }
+  wasmRafId = requestAnimationFrame(wasmTick);
+}
+
+function startWasmLoop() {
+  if (!shouldRunWasm()) return;
+  if (!wasmIsRunning) {
+    if (pausedAt > 0) {
+      t0 += (performance.now() - pausedAt);
+      pausedAt = 0;
+    }
+    wasmLastDraw = -1e9;
+    wasmIsRunning = true;
+    wasmRafId = requestAnimationFrame(wasmTick);
+  }
+}
+
+function stopWasmLoop() {
+  if (wasmRafId) {
+    cancelAnimationFrame(wasmRafId);
+    wasmRafId = null;
+  }
+  if (wasmIsRunning) {
+    wasmIsRunning = false;
+    pausedAt = performance.now();
+  }
 }
 
 function tick(now) {
@@ -1047,12 +1100,14 @@ function stopLoop() {
 
 function suspendPage() {
   stopLoop();
+  stopWasmLoop();
   if (typeof pauseClock === "function") pauseClock();
 }
 
 function resumePage() {
   if (typeof resumeClock === "function") resumeClock();
-  startLoop();
+  if (wasmModeActive) startWasmLoop();
+  else startLoop();
 }
 
 // 1. VisibilityChange - 0% CPU & GPU when tab is inactive, minimized, or virtual desktop switched
@@ -1104,12 +1159,19 @@ window.addEventListener("resume", resumePage);
 
 let resizeTimer = 0;
 addEventListener("resize", () => {
+  if (wasmModeActive && typeof wasmResizeFn === "function") {
+    wasmResizeFn();
+  }
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (document.hidden || activeTheme !== "ascii-knight") return;
     const rows = Math.max(KNIGHT.rows, Math.min(260, Math.round(KNIGHT.cols * CW / CH * innerHeight / Math.max(1, innerWidth))));
     const cols = Math.max(KNIGHT.cols, Math.min(560, fitCols(rows)));
-    if (Math.abs(cols - COLS) > 4 || Math.abs(rows - ROWS) > 4) location.reload();
+    if (wasmModeActive && typeof wasmResizeFn === "function") {
+      wasmResizeFn(cols, rows);
+    } else if (Math.abs(cols - COLS) > 4 || Math.abs(rows - ROWS) > 4) {
+      location.reload();
+    }
   }, 400);
 });
 
@@ -1149,6 +1211,7 @@ const THEMES = [
 
 function initThemeSwitcher() {
   const switcher = document.getElementById("theme-switcher");
+  const webglView = document.getElementById("webgl-view");
   const themeView = document.getElementById("theme-view");
   const toggleBtn = document.getElementById("theme-toggle");
   const prevBtn = document.getElementById("theme-prev");
@@ -1161,11 +1224,16 @@ function initThemeSwitcher() {
 
   let stopScene = null;
   let mountModPromise = null;
+  let webglModPromise = null;
+  let webglRenderer = null;
+  let webglInitFailed = false;
+  const wasmCache = new Map();
   let loadSeq = 0;
 
   function setGround(color) {
     document.documentElement.style.background = color;
     document.body.style.background = color;
+    if (webglView) webglView.style.background = color;
     themeView.style.background = color;
   }
 
@@ -1180,6 +1248,60 @@ function initThemeSwitcher() {
     }
   }
 
+  async function loadWasm(url) {
+    if (wasmCache.has(url)) return wasmCache.get(url);
+    const p = (async () => {
+      let result;
+      try {
+        if (typeof WebAssembly.instantiateStreaming === "function") {
+          result = await WebAssembly.instantiateStreaming(fetch(url), {});
+        } else {
+          const resp = await fetch(url);
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          result = await WebAssembly.instantiate(await resp.arrayBuffer(), {});
+        }
+      } catch (streamErr) {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error("HTTP " + resp.status + " for " + url);
+        result = await WebAssembly.instantiate(await resp.arrayBuffer(), {});
+      }
+      return result.instance.exports;
+    })();
+    wasmCache.set(url, p);
+    try {
+      return await p;
+    } catch (err) {
+      wasmCache.delete(url);
+      throw err;
+    }
+  }
+
+  async function ensureWebGLRenderer() {
+    if (webglInitFailed || !webglView) return null;
+    if (webglRenderer) return webglRenderer;
+    try {
+      if (!webglModPromise) webglModPromise = import("./renderer/webgl-ascii.js");
+      const mod = await webglModPromise;
+      if (!mod.isWebGLSupported()) {
+        webglInitFailed = true;
+        return null;
+      }
+      webglRenderer = mod.createWebGLAsciiRenderer(webglView, { maxDpr: 2 });
+      return webglRenderer;
+    } catch (err) {
+      console.warn("WebGL renderer unavailable, falling back to 2D:", err);
+      webglInitFailed = true;
+      return null;
+    }
+  }
+
+  function getWasmTarget(idx) {
+    if (idx === 0) return { url: "./wasm/knight.wasm", isKnight: true, sceneId: 0 };
+    if (idx <= 10) return { url: "./wasm/scenes_a.wasm", isKnight: false, sceneId: idx - 1 };
+    if (idx <= 20) return { url: "./wasm/scenes_b.wasm", isKnight: false, sceneId: idx - 11 };
+    return { url: "./wasm/scenes_c.wasm", isKnight: false, sceneId: idx - 21 };
+  }
+
   async function applyTheme(slug) {
     let idx = THEMES.findIndex(t => t.slug === slug);
     if (idx < 0) idx = 0;
@@ -1189,10 +1311,103 @@ function initThemeSwitcher() {
     updateUI(idx);
 
     const seq = ++loadSeq;
+    stopLoop();
+    stopWasmLoop();
+    wasmRenderFn = null;
+    wasmResizeFn = null;
     if (stopScene) {
       stopScene();
       stopScene = null;
     }
+
+    setGround(t.ground);
+
+    // Primary path: WebGL + Rust/WASM
+    try {
+      const target = getWasmTarget(idx);
+      const [renderer, exp] = await Promise.all([
+        ensureWebGLRenderer(),
+        loadWasm(target.url)
+      ]);
+      if (seq !== loadSeq) return;
+
+      if (renderer && exp) {
+        wasmModeActive = true;
+        view.style.display = "none";
+        themeView.style.display = "none";
+        webglView.style.display = "block";
+
+        let cols, rows, cellAspect, fps;
+        if (target.isKnight) {
+          rows = ROWS;
+          cols = COLS;
+          exp.init(cols, rows);
+          cellAspect = CH / Math.max(1, CW);
+          fps = FPS;
+        } else {
+          exp.select_scene(target.sceneId);
+          cols = exp.get_cols();
+          rows = exp.get_rows();
+          cellAspect = exp.get_cell_aspect();
+          fps = exp.get_fps();
+        }
+
+        const glyphsPtr = exp.get_glyphs_ptr();
+        const glyphsLen = exp.get_glyphs_len();
+        const glyphs = new Uint32Array(exp.memory.buffer, glyphsPtr, glyphsLen).slice();
+
+        renderer.setWallpaper({
+          cols,
+          rows,
+          glyphs,
+          ground: t.ground,
+          cover: !target.isKnight,
+          bloom: target.isKnight ? GLOW : 0,
+          cellAspect
+        });
+
+        wasmFps = Math.max(1, fps);
+        wasmRenderFn = (tSec) => {
+          exp.render(tSec);
+          const ptr = exp.get_cell_ptr();
+          const byteLen = cols * rows * 4;
+          const cells = new Uint8Array(exp.memory.buffer, ptr, byteLen);
+          renderer.renderCellBuffer(cells, tSec);
+        };
+        wasmResizeFn = (newCols, newRows) => {
+          if (target.isKnight && newCols && newRows && (Math.abs(newCols - cols) > 4 || Math.abs(newRows - rows) > 4)) {
+            cols = newCols;
+            rows = newRows;
+            exp.init(cols, rows);
+            const g = new Uint32Array(exp.memory.buffer, exp.get_glyphs_ptr(), exp.get_glyphs_len()).slice();
+            renderer.setWallpaper({
+              cols,
+              rows,
+              glyphs: g,
+              ground: t.ground,
+              cover: false,
+              bloom: GLOW,
+              cellAspect: CH / Math.max(1, CW)
+            });
+            wasmRenderFn((performance.now() - t0) / 1000);
+          } else {
+            renderer.resize();
+            wasmRenderFn((performance.now() - t0) / 1000);
+          }
+        };
+
+        wasmRenderFn(0);
+        startWasmLoop();
+        return;
+      }
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      console.warn("WASM/WebGL path failed for", t.slug, "- falling back to 2D:", err);
+    }
+
+    // Graceful 2D fallback
+    wasmModeActive = false;
+    if (webglView) webglView.style.display = "none";
 
     if (t.slug === "ascii-knight") {
       themeView.style.display = "none";
@@ -1204,10 +1419,8 @@ function initThemeSwitcher() {
       return;
     }
 
-    stopLoop();
     view.style.display = "none";
     themeView.style.display = "block";
-    setGround(t.ground);
 
     try {
       if (!mountModPromise) mountModPromise = import("./themes/mount.js");
@@ -1219,7 +1432,7 @@ function initThemeSwitcher() {
       const piece = { default: pieceMod.default, meta: pieceMod.meta };
       stopScene = mountMod.mount(themeView, piece, { motion: true });
     } catch (err) {
-      console.error("Failed to load theme:", t.slug, err);
+      console.error("Failed to load 2D fallback theme:", t.slug, err);
     }
   }
 
