@@ -15,6 +15,122 @@
   /* ภาพเต็มหน้าต่างเบราว์เซอร์ (ขยายให้ใหญ่ที่สุดโดยไม่ตัดภาพ) */
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block;
     object-fit: contain; background: #141518; }
+  #theme-view { display: none; }
+
+  /* Theme Switcher (35 themes: ASCII Knight + 34 ascii.net scenes) */
+  .theme-switcher {
+    position: fixed;
+    top: clamp(14px, 2.2vh, 24px);
+    right: clamp(16px, 2.4vw, 28px);
+    z-index: 60;
+    font-family: 'Doto', monospace;
+    user-select: none;
+  }
+  .theme-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(16, 18, 24, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 5px 8px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    opacity: 0.42;
+    transition: opacity 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .theme-switcher:hover .theme-bar,
+  .theme-switcher.open .theme-bar {
+    opacity: 1;
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(16, 18, 24, 0.90);
+  }
+  .theme-nav, .theme-toggle {
+    background: transparent;
+    border: none;
+    color: rgba(242, 244, 248, 0.92);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 4px 7px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .theme-nav:hover, .theme-toggle:hover {
+    background: rgba(255, 255, 255, 0.10);
+  }
+  .theme-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    flex-shrink: 0;
+  }
+  .theme-count {
+    color: rgba(200, 210, 226, 0.68);
+    font-size: 11px;
+  }
+  .theme-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(290px, calc(100vw - 32px));
+    max-height: min(420px, 68vh);
+    overflow-y: auto;
+    background: rgba(14, 16, 22, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 12px;
+    padding: 6px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .theme-switcher.open .theme-menu {
+    display: flex;
+  }
+  .theme-menu::-webkit-scrollbar { width: 5px; }
+  .theme-menu::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 4px; }
+  .theme-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: rgba(235, 240, 248, 0.86);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .theme-item:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+  }
+  .theme-item.active {
+    background: rgba(224, 36, 40, 0.22);
+    color: #fff;
+  }
+  .theme-item-idx {
+    margin-left: auto;
+    font-size: 11px;
+    color: rgba(180, 192, 210, 0.55);
+  }
 
   /* Clock Widget - in the highlighted bottom-left blue area */
   .clock-container {
@@ -36,7 +152,7 @@
     font-weight: 600;
     letter-spacing: 0.18em;
     text-transform: uppercase;
-    color: rgba(220, 226, 238, 0.78);
+    color: rgba(236, 240, 248, 0.92);
     margin-bottom: -10px;
     line-height: 1;
     display: flex;
@@ -142,7 +258,7 @@
     font-weight: 600 !important;
     letter-spacing: 0.02em !important;
     margin-left: 0.12em !important;
-    color: rgba(255, 255, 255, 0.65) !important;
+    color: rgba(240, 244, 250, 0.85) !important;
     align-self: center !important;
     user-select: none !important;
     text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95) !important;
@@ -180,7 +296,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: rgba(220, 226, 238, 0.84);
+    color: rgba(240, 244, 250, 0.94);
     margin-top: -6px;
     line-height: 1.1;
     text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95);
@@ -207,13 +323,13 @@
 
   .clock-year {
     font-family: 'Doto', monospace;
-    font-size: clamp(11px, 1.0vw, 14px);
-    font-weight: 500;
+    font-size: clamp(12px, 1.15vw, 15px);
+    font-weight: 600;
     letter-spacing: 0.10em;
-    color: rgba(160, 175, 195, 0.55);
-    margin-top: 1px;
+    color: rgba(226, 232, 242, 0.88);
+    margin-top: 2px;
     line-height: 1.1;
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95);
+    text-shadow: 0 2px 5px rgba(0, 0, 0, 0.98);
     display: inline-flex;
     align-items: center;
     cursor: pointer;
@@ -229,18 +345,18 @@
   /* 4. Realtime Weather */
   .clock-weather {
     font-family: 'Doto', monospace;
-    font-size: clamp(12px, 1.15vw, 15px);
-    font-weight: 500;
+    font-size: clamp(13px, 1.25vw, 16px);
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: rgba(205, 214, 228, 0.76);
-    margin-top: 3px;
-    margin-bottom: 2px;
+    color: rgba(238, 242, 250, 0.92);
+    margin-top: 4px;
+    margin-bottom: 3px;
     line-height: 1.15;
     display: inline-flex;
     align-items: center;
     gap: 0.42em;
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95);
+    text-shadow: 0 2px 5px rgba(0, 0, 0, 0.98);
     z-index: 2;
     cursor: pointer;
     min-height: 1.2em;
@@ -376,6 +492,20 @@
 </head>
 <body>
 <canvas id="view" aria-label="อัศวิน ASCII กับผ้าคลุมสีแดงที่ปลิวตามลม"></canvas>
+<canvas id="theme-view" aria-label="ASCII Scene Wallpaper"></canvas>
+
+<div class="theme-switcher" id="theme-switcher">
+  <div class="theme-bar">
+    <button class="theme-nav" id="theme-prev" type="button" title="Previous theme (Left Arrow)">&lsaquo;</button>
+    <button class="theme-toggle" id="theme-toggle" type="button" title="Choose wallpaper theme">
+      <span class="theme-swatch" id="theme-swatch"></span>
+      <span id="theme-label">ASCII KNIGHT</span>
+      <span class="theme-count" id="theme-count">1/35</span>
+    </button>
+    <button class="theme-nav" id="theme-next" type="button" title="Next theme (Right Arrow)">&rsaquo;</button>
+  </div>
+  <div class="theme-menu" id="theme-menu" role="listbox" aria-label="Wallpaper themes"></div>
+</div>
 
 <div class="clock-container">
   <div class="clock-day" id="clock-day" title="Click to preview vertical roll"></div>
@@ -846,8 +976,14 @@ let isIntersecting = true;
 let isWallpaperActive = true;
 let pausedAt = 0;
 
+let activeTheme = "ascii-knight";
+try {
+  const savedTheme = localStorage.getItem("ascii-knight:theme");
+  if (savedTheme) activeTheme = savedTheme;
+} catch (e) {}
+
 function shouldRun() {
-  return isDocVisible && isIntersecting && isWallpaperActive && !document.hidden;
+  return activeTheme === "ascii-knight" && isDocVisible && isIntersecting && isWallpaperActive && !document.hidden;
 }
 
 function tick(now) {
@@ -872,7 +1008,6 @@ function startLoop() {
     }
     lastDraw = -1e9;
     isRunning = true;
-    if (typeof resumeClock === "function") resumeClock();
     rafId = requestAnimationFrame(tick);
   }
 }
@@ -886,16 +1021,25 @@ function stopLoop() {
     isRunning = false;
     pausedAt = performance.now();
   }
+}
+
+function suspendPage() {
+  stopLoop();
   if (typeof pauseClock === "function") pauseClock();
+}
+
+function resumePage() {
+  if (typeof resumeClock === "function") resumeClock();
+  startLoop();
 }
 
 // 1. VisibilityChange - 0% CPU & GPU when tab is inactive, minimized, or virtual desktop switched
 document.addEventListener("visibilitychange", () => {
   isDocVisible = !document.hidden;
   if (document.hidden) {
-    stopLoop();
+    suspendPage();
   } else {
-    startLoop();
+    resumePage();
   }
 });
 
@@ -904,55 +1048,206 @@ if ("IntersectionObserver" in window) {
   const observer = new IntersectionObserver(([entry]) => {
     isIntersecting = entry.isIntersecting;
     if (entry.isIntersecting) {
-      startLoop();
+      resumePage();
     } else {
-      stopLoop();
+      suspendPage();
     }
   }, { threshold: 0.01 });
-  observer.observe(view);
+  observer.observe(document.body);
 }
 
 // 3. Live Wallpaper Listeners (Lively Wallpaper & Wallpaper Engine)
 window.livelyPropertyListener = function(name, val) {
   if (name === "livelyCurrentWallpaperState") {
     isWallpaperActive = !!val;
-    if (isWallpaperActive) startLoop();
-    else stopLoop();
+    if (isWallpaperActive) resumePage();
+    else suspendPage();
   }
 };
 window.wallpaperPropertyListener = {
   applyGeneralProperties: function(properties) {
     if (properties && properties.isPaused !== undefined) {
       isWallpaperActive = !properties.isPaused;
-      if (isWallpaperActive) startLoop();
-      else stopLoop();
+      if (isWallpaperActive) resumePage();
+      else suspendPage();
     }
   }
 };
 
 // 4. Page Lifecycle & BFCache (freeze, resume, pagehide, pageshow)
-window.addEventListener("pagehide", stopLoop);
-window.addEventListener("pageshow", startLoop);
-window.addEventListener("freeze", stopLoop);
-window.addEventListener("resume", startLoop);
-
-// Render frame 0 immediately so screen is never blank
-scene(0);
-draw();
-
-// Initial start of dynamic animation loop
-startLoop();
+window.addEventListener("pagehide", suspendPage);
+window.addEventListener("pageshow", resumePage);
+window.addEventListener("freeze", suspendPage);
+window.addEventListener("resume", resumePage);
 
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (document.hidden) return;
+    if (document.hidden || activeTheme !== "ascii-knight") return;
     const rows = Math.max(KNIGHT.rows, Math.min(260, Math.round(KNIGHT.cols * CW / CH * innerHeight / Math.max(1, innerWidth))));
     const cols = Math.max(KNIGHT.cols, Math.min(560, fitCols(rows)));
     if (Math.abs(cols - COLS) > 4 || Math.abs(rows - ROWS) > 4) location.reload();
   }, 400);
 });
+
+// ================================================================ 35-Theme Switcher (ASCII Knight + 34 ascii.net Scenes)
+const THEMES = [
+  { slug: "ascii-knight", title: "ASCII Knight", ground: "#141518" },
+  { slug: "alpine-dawn", title: "Alpine Dawn", ground: "#090c18" },
+  { slug: "amer-fort", title: "Amer Fort", ground: "#060915" },
+  { slug: "aurora-fjord", title: "Aurora Fjord", ground: "#05080f" },
+  { slug: "black-prism", title: "Black Prism", ground: "#000000" },
+  { slug: "cloud-sea", title: "Cloud Sea", ground: "#0e0e0f" },
+  { slug: "command-city", title: "Command City", ground: "#060607" },
+  { slug: "deep-reef", title: "Deep Reef", ground: "#03101a" },
+  { slug: "desert-night", title: "Desert Night", ground: "#04060c" },
+  { slug: "earthrise", title: "Earthrise", ground: "#030408" },
+  { slug: "edge-orbit", title: "Edge Orbit", ground: "#04060c" },
+  { slug: "gangaur-ghat", title: "Gangaur Ghat", ground: "#070a18" },
+  { slug: "green-storm", title: "Green Storm", ground: "#0e0e0e" },
+  { slug: "jal-mahal", title: "Jal Mahal", ground: "#16141f" },
+  { slug: "jungle-falls", title: "Jungle Falls", ground: "#07130d" },
+  { slug: "kite-festival", title: "Kite Festival", ground: "#1a0f17" },
+  { slug: "kyoto-dusk", title: "Kyoto Dusk", ground: "#0b0a16" },
+  { slug: "lake-pichola", title: "Lake Pichola", ground: "#120a1a" },
+  { slug: "lantern-lake", title: "Lantern Lake", ground: "#04060d" },
+  { slug: "lava-wall", title: "Lava Wall", ground: "#08070a" },
+  { slug: "marine-drive", title: "Marine Drive", ground: "#07080f" },
+  { slug: "misty-forest", title: "Misty Forest", ground: "#090f0e" },
+  { slug: "night-coast", title: "Night Coast", ground: "#080b12" },
+  { slug: "night-highway", title: "Night Highway", ground: "#07080f" },
+  { slug: "ocean-sunset", title: "Ocean Sunset", ground: "#0b0817" },
+  { slug: "planet-scale", title: "Planet Scale", ground: "#050505" },
+  { slug: "prism-city", title: "Prism City", ground: "#06080f" },
+  { slug: "salt-flat", title: "Salt Flat", ground: "#000000" },
+  { slug: "saturn-rise", title: "Saturn Rise", ground: "#04050a" },
+  { slug: "snow-train", title: "Snow Train", ground: "#070b16" },
+  { slug: "storm-plains", title: "Storm Plains", ground: "#0b0912" },
+  { slug: "taj-dawn", title: "Taj Dawn", ground: "#0d0a13" },
+  { slug: "tokyo-rain", title: "Tokyo Rain", ground: "#07060d" },
+  { slug: "varanasi-ghats", title: "Varanasi Ghats", ground: "#0b0812" },
+  { slug: "volcano-night", title: "Volcano Night", ground: "#070405" }
+];
+
+function initThemeSwitcher() {
+  const switcher = document.getElementById("theme-switcher");
+  const themeView = document.getElementById("theme-view");
+  const toggleBtn = document.getElementById("theme-toggle");
+  const prevBtn = document.getElementById("theme-prev");
+  const nextBtn = document.getElementById("theme-next");
+  const menuEl = document.getElementById("theme-menu");
+  const labelEl = document.getElementById("theme-label");
+  const countEl = document.getElementById("theme-count");
+  const swatchEl = document.getElementById("theme-swatch");
+  if (!switcher || !themeView || !menuEl) return;
+
+  let stopScene = null;
+  let mountModPromise = null;
+  let loadSeq = 0;
+
+  function setGround(color) {
+    document.documentElement.style.background = color;
+    document.body.style.background = color;
+    themeView.style.background = color;
+  }
+
+  function updateUI(idx) {
+    const t = THEMES[idx];
+    if (labelEl) labelEl.textContent = t.title;
+    if (countEl) countEl.textContent = (idx + 1) + "/" + THEMES.length;
+    if (swatchEl) swatchEl.style.background = t.ground;
+    const items = menuEl.children;
+    for (let i = 0; i < items.length; i++) {
+      items[i].classList.toggle("active", i === idx);
+    }
+  }
+
+  async function applyTheme(slug) {
+    let idx = THEMES.findIndex(t => t.slug === slug);
+    if (idx < 0) idx = 0;
+    const t = THEMES[idx];
+    activeTheme = t.slug;
+    try { localStorage.setItem("ascii-knight:theme", activeTheme); } catch (e) {}
+    updateUI(idx);
+
+    const seq = ++loadSeq;
+    if (stopScene) {
+      stopScene();
+      stopScene = null;
+    }
+
+    if (t.slug === "ascii-knight") {
+      themeView.style.display = "none";
+      view.style.display = "block";
+      setGround("#141518");
+      scene(0);
+      draw();
+      startLoop();
+      return;
+    }
+
+    stopLoop();
+    view.style.display = "none";
+    themeView.style.display = "block";
+    setGround(t.ground);
+
+    try {
+      if (!mountModPromise) mountModPromise = import("./themes/mount.js");
+      const [mountMod, pieceMod] = await Promise.all([
+        mountModPromise,
+        import(`./themes/pieces/${t.slug}.js`)
+      ]);
+      if (seq !== loadSeq) return;
+      const piece = { default: pieceMod.default, meta: pieceMod.meta };
+      stopScene = mountMod.mount(themeView, piece, { motion: true });
+    } catch (err) {
+      console.error("Failed to load theme:", t.slug, err);
+    }
+  }
+
+  THEMES.forEach((t, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "theme-item";
+    btn.setAttribute("role", "option");
+    btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx">${i + 1}</span>`;
+    btn.addEventListener("click", () => {
+      switcher.classList.remove("open");
+      applyTheme(t.slug);
+    });
+    menuEl.appendChild(btn);
+  });
+
+  function stepTheme(delta) {
+    const cur = Math.max(0, THEMES.findIndex(t => t.slug === activeTheme));
+    const next = (cur + delta + THEMES.length) % THEMES.length;
+    applyTheme(THEMES[next].slug);
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      switcher.classList.toggle("open");
+    });
+  }
+  if (prevBtn) prevBtn.addEventListener("click", (e) => { e.stopPropagation(); stepTheme(-1); });
+  if (nextBtn) nextBtn.addEventListener("click", (e) => { e.stopPropagation(); stepTheme(1); });
+
+  document.addEventListener("click", (e) => {
+    if (!switcher.contains(e.target)) switcher.classList.remove("open");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+    if (e.key === "ArrowLeft" || e.key === "[") stepTheme(-1);
+    else if (e.key === "ArrowRight" || e.key === "]") stepTheme(1);
+    else if (e.key === "Escape") switcher.classList.remove("open");
+  });
+
+  applyTheme(activeTheme);
+}
+
+initThemeSwitcher();
 
 
 
