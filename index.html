@@ -15,7 +15,15 @@
   /* ภาพเต็มหน้าต่างเบราว์เซอร์ (ขยายให้ใหญ่ที่สุดโดยไม่ตัดภาพ) */
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block;
     object-fit: contain; background: #141518; }
-  #theme-view { display: none; }
+  #theme-view {
+    display: none;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    aspect-ratio: auto !important;
+    object-fit: cover !important;
+    object-position: center !important;
+  }
 
   /* Theme Switcher (35 themes: ASCII Knight + 34 ascii.net scenes) */
   .theme-switcher {
@@ -147,12 +155,12 @@
   .clock-container::before {
     content: '';
     position: absolute;
-    inset: -38px -68px -36px -48px;
+    inset: -42px -72px -40px -52px;
     background: radial-gradient(
       ellipse at 42% 52%,
-      rgba(8, 10, 14, 0.74) 0%,
-      rgba(8, 10, 14, 0.46) 46%,
-      rgba(8, 10, 14, 0.14) 72%,
+      rgba(4, 6, 10, 0.88) 0%,
+      rgba(4, 6, 10, 0.62) 48%,
+      rgba(4, 6, 10, 0.24) 74%,
       transparent 100%
     );
     pointer-events: none;
