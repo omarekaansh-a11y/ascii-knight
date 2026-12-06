@@ -1,35 +1,38 @@
-﻿# ASCII-knight
+﻿# ASCII Wallpaper
 
-An atmospheric, real-time procedural ASCII art knight rendered on HTML5 Canvas, accompanied by physics-driven cape and grass animations, particle embers, and a precision odometer clock.
+A real-time procedural ASCII wallpaper suite powered by Rust/WebAssembly and WebGL, featuring the signature ASCII Knight alongside 29 animated ASCII scenes from [bas3line/ascii](https://github.com/bas3line/ascii), paired with a `Doto` dot-matrix odometer clock and realtime Kanpur weather.
 
-**Live Demo**: [https://asciiart-knight.vercel.app](https://asciiart-knight.vercel.app)
-
----
-
-## Features:
-
-- **Procedural Canvas ASCII Engine**:
-  - Pixel-level buffer rasterization rendered via direct 32-bit `Uint32Array` on `ImageData`.
-  - Multi-pass downsampled bloom / glow diffusion filter.
-  - Multi-frequency wind simulation with depth-sorted procedural grass blades (`|`, `/`, `\`, `'`, `,`, `.`) dynamically leaning with wind force.
-  - Multi-strand Bézier cloth physics for the wind-swept red cape with realistic tattering and drifting embers.
-  - Knight breathing and swaying cycles synchronized to ambient wind.
-- **Dynamic Odometer Clock**:
-  - Smooth rolling digit transitions that slide vertically like a physical odometer wheel as seconds and minutes change.
-  - Geometric typography featuring Google Fonts Geist (`font-weight: 700`, `tabular-nums`) with snug colon and zero glyph clipping across all digit combinations (`0`–`9`).
-  - Pulsing colon synchronized at 1.0s (1 Hz) to real-world seconds.
-  - Integrated header with Day of the Week (`// SUNDAY`), full Date, and Year.
-  - **12h / 24h Toggle**: Click anywhere on the clock to instantly switch between 12-hour and 24-hour formats with persistent `localStorage` preference.
-- **Zero Dependencies**: Self-contained single-page application with no external build step or runtime libraries required.
+**Live Site**: [https://asciiart-wallpaper.vercel.app](https://asciiart-wallpaper.vercel.app)
 
 ---
 
-## 🚀 Getting Started
+## Features
 
-### 1. Direct in Browser (No Server Required)
-Simply double-click `index.html` or open it directly in any modern browser (Chrome, Edge, Firefox, Safari).
+- **30 Animated ASCII Wallpapers**:
+  - **ASCII Knight**: Procedural knight breathing and swaying simulation, multi-strand Bezier cloth physics for the wind-swept red cloak with tattering and embers, and depth-sorted procedural grass blades.
+  - **29 `ascii.net` Scenes**: Alpine Dawn, Amer Fort, Aurora Fjord, Black Prism, Cloud Sea, Command City, Deep Reef, Desert Night, Earthrise, Gangaur Ghat, Jal Mahal, Jungle Falls, Kite Festival, Kyoto Dusk, Lake Pichola, Lantern Lake, Marine Drive, Misty Forest, Night Coast, Night Highway, Ocean Sunset, Prism City, Saturn Rise, Snow Train, Storm Plains, Taj Dawn, Tokyo Rain, Varanasi Ghats, and Volcano Night.
+  - **Theme Switcher**: Top-right picker with color swatches, prev/next controls, keyboard navigation (`ArrowLeft` / `ArrowRight` or `[` / `]`), and `localStorage` persistence.
+- **Rust/WASM + WebGL Performance Pipeline**:
+  - Simulation logic for all 30 wallpapers is compiled from Rust (`wasm32-unknown-unknown`, release LTO) into 4 compact WebAssembly modules (`wasm/knight.wasm`, `wasm/scenes_a.wasm`, `wasm/scenes_b.wasm`, `wasm/scenes_c.wasm`) with zero per-frame heap allocations.
+  - Shared WebGL2/WebGL1 renderer (`renderer/webgl-ascii.js`) with a 16x16 DPI-aware glyph atlas, single-upload `RGBA8` cell textures (`texSubImage2D`), shader-level `cover`/`contain` viewport fitting, and 3-pass FBO bloom for ASCII Knight.
+  - Automatic 2D-canvas fallback if WebGL or WebAssembly is unavailable, plus automatic pause/resume on tab visibility, viewport intersection, page lifecycle, and Lively/Wallpaper Engine pause events.
+- **Doto Odometer Clock & Realtime Weather**:
+  - Unified `Doto` dot-matrix typeface across day (`// SUNDAY`), time, `AM`/`PM`, date, weather, and year, with a two-dot pulsing colon.
+  - Vertical odometer roll animations on digit, date, and weather updates, plus click-to-preview on day, date, and year.
+  - Click the time to toggle `12h` / `24h` format (persisted in `localStorage`).
+  - Realtime Kanpur weather via Open-Meteo (`26.4499, 80.3319`), cached for 15 minutes and refreshable on click.
+  - Borderless radial scrim behind the clock widget for legibility over bright scenes.
+
+---
+
+## Getting Started
+
+### 1. Live Web App
+Open [https://asciiart-wallpaper.vercel.app](https://asciiart-wallpaper.vercel.app) in any modern browser.
 
 ### 2. Local Development Server
+Because the app loads ES modules (`renderer/webgl-ascii.js`) and `.wasm` binaries (`wasm/*.wasm`), serve the directory over HTTP rather than opening via `file://`:
+
 Using Node.js:
 ```bash
 npx serve .
@@ -39,29 +42,36 @@ Using Python:
 ```bash
 python -m http.server 3000
 ```
-Then navigate to `http://localhost:3000`.
+Then open `http://localhost:3000`.
+
+### 3. Rebuilding the Rust/WASM Modules (Optional)
+Requires `rustup target add wasm32-unknown-unknown`:
+```bash
+cargo build --manifest-path rust/knight/Cargo.toml --target wasm32-unknown-unknown --release
+cargo build --manifest-path rust/scenes-a/Cargo.toml --target wasm32-unknown-unknown --release
+cargo build --manifest-path rust/scenes-b/Cargo.toml --target wasm32-unknown-unknown --release
+cargo build --manifest-path rust/scenes-c/Cargo.toml --target wasm32-unknown-unknown --release
+```
 
 ---
 
-## 🖥️ Using as a Windows Live Wallpaper
-
-You can use ASCII Knight as an animated desktop wallpaper using free open-source tools:
+## Using as a Windows Live Wallpaper
 
 ### Method 1: Lively Wallpaper (Recommended)
-1. Download and install **Lively Wallpaper** from the [Microsoft Store](https://apps.microsoft.com/detail/9ntm2qc6qws7) or [GitHub Releases](https://github.com/rocksdanister/lively/releases).
-2. Open Lively Wallpaper and click **Add Wallpaper (+)**.
+1. Install **Lively Wallpaper** from the [Microsoft Store](https://apps.microsoft.com/detail/9ntm2qc6qws7) or [GitHub Releases](https://github.com/rocksdanister/lively/releases).
+2. Click **Add Wallpaper (+)**.
 3. Choose either:
-   - **URL**: Paste `https://asciiart-knight.vercel.app`
-   - **File**: Browse and select `index.html` from this folder.
-4. Click **OK** to set it as your active desktop wallpaper.
+   - **URL**: Paste `https://asciiart-wallpaper.vercel.app/` (include `https://` and avoid `www.`).
+   - **File**: Browse and select `index.html` from this folder (keep `renderer/`, `wasm/`, and `themes/` alongside it).
+4. Click **OK** to apply.
 
 ### Method 2: Wallpaper Engine (Steam)
-1. Open Wallpaper Engine and click **Wallpaper Editor** -> **Create Wallpaper**.
-2. Select **Web Wallpaper** and point to `index.html` or enter the URL `https://asciiart-knight.vercel.app`.
+1. Open Wallpaper Engine and go to **Wallpaper Editor** -> **Create Wallpaper**.
+2. Select **Web Wallpaper** and point to `index.html` or enter `https://asciiart-wallpaper.vercel.app/`.
 3. Save and apply.
 
 ---
 
-## 📄 License
+## License
 
-This project is open-source and available under the [MIT License](LICENSE).
+This project is open-source under the [MIT License](LICENSE). Scene themes in `themes/` and `rust/scenes-*` are adapted from [bas3line/ascii](https://github.com/bas3line/ascii) (MIT License).
