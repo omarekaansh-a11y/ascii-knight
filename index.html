@@ -214,9 +214,9 @@
     inset: -64px -96px -60px -76px;
     background: radial-gradient(
       closest-side at 46% 52%,
-      rgba(4, 6, 10, 0.88) 0%,
-      rgba(4, 6, 10, 0.60) 42%,
-      rgba(4, 6, 10, 0.20) 72%,
+      rgba(4, 6, 10, var(--clock-scrim-core, 0.88)) 0%,
+      rgba(4, 6, 10, var(--clock-scrim-mid-a, 0.60)) 42%,
+      rgba(4, 6, 10, var(--clock-scrim-edge-a, 0.20)) 72%,
       transparent 100%
     );
     transform-origin: 46% 52%;
@@ -1368,7 +1368,8 @@ function initThemeSwitcher() {
     "cloud-sea": { opacity: "0.70", sx: "0.94", sy: "0.94" },
     "deep-reef": { opacity: "0.72", sx: "0.94", sy: "0.94" },
     "desert-night": { opacity: "0.94", sx: "0.82", sy: "0.80" },
-    "jal-mahal": { opacity: "0.74", sx: "0.76", sy: "0.74" },
+    "earthrise": { opacity: "1", sx: "1.10", sy: "1.10", core: "0.96", midA: "0.72", edgeA: "0.28" },
+    "jal-mahal": { opacity: "0.86", sx: "0.82", sy: "0.80" },
     "kite-festival": { opacity: "0.75", sx: "0.94", sy: "0.94" },
     "kyoto-dusk": { opacity: "0.86", sx: "0.96", sy: "0.96" },
     "lake-pichola": { opacity: "0.75", sx: "0.94", sy: "0.94" },
@@ -1382,6 +1383,9 @@ function initThemeSwitcher() {
     clockEl.style.setProperty("--clock-scrim-opacity", o.opacity !== undefined ? o.opacity : "1");
     clockEl.style.setProperty("--clock-scrim-sx", o.sx || "1");
     clockEl.style.setProperty("--clock-scrim-sy", o.sy || "1");
+    clockEl.style.setProperty("--clock-scrim-core", o.core || "0.88");
+    clockEl.style.setProperty("--clock-scrim-mid-a", o.midA || "0.60");
+    clockEl.style.setProperty("--clock-scrim-edge-a", o.edgeA || "0.20");
   }
 
   async function applyTheme(slug) {
