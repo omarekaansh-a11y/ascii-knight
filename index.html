@@ -211,15 +211,15 @@
   .clock-container::before {
     content: '';
     position: absolute;
-    inset: -42px -72px -40px -52px;
+    inset: -64px -96px -60px -76px;
     background: radial-gradient(
-      ellipse at 42% 52%,
+      closest-side at 46% 52%,
       rgba(4, 6, 10, 0.88) 0%,
-      rgba(4, 6, 10, 0.62) 48%,
-      rgba(4, 6, 10, 0.24) 74%,
+      rgba(4, 6, 10, 0.60) 42%,
+      rgba(4, 6, 10, 0.20) 72%,
       transparent 100%
     );
-    transform-origin: 42% 52%;
+    transform-origin: 46% 52%;
     transform: scale(var(--clock-scrim-sx, 1), var(--clock-scrim-sy, 1));
     opacity: var(--clock-scrim-opacity, 1);
     transition:
@@ -1365,6 +1365,7 @@ function initThemeSwitcher() {
   const clockEl = document.querySelector(".clock-container");
   const CLOCK_SHADOW_OVERRIDES = {
     "ascii-knight": { opacity: "0", sx: "0.86", sy: "0.86" },
+    "cloud-sea": { opacity: "0.70", sx: "0.94", sy: "0.94" },
     "deep-reef": { opacity: "0.72", sx: "0.94", sy: "0.94" },
     "desert-night": { opacity: "0.94", sx: "0.82", sy: "0.80" },
     "jal-mahal": { opacity: "0.74", sx: "0.76", sy: "0.74" },
