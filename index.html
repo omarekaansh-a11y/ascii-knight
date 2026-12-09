@@ -159,14 +159,16 @@
   .clock-container::before {
     content: '';
     position: absolute;
-    inset: -42px -72px -40px -52px;
+    inset: var(--clock-scrim-inset, -42px -72px -40px -52px);
     background: radial-gradient(
       ellipse at 42% 52%,
       rgba(4, 6, 10, 0.88) 0%,
-      rgba(4, 6, 10, 0.62) 48%,
-      rgba(4, 6, 10, 0.24) 74%,
-      transparent 100%
+      rgba(4, 6, 10, 0.62) var(--clock-scrim-mid, 48%),
+      rgba(4, 6, 10, 0.24) var(--clock-scrim-fade, 74%),
+      transparent var(--clock-scrim-end, 100%)
     );
+    opacity: var(--clock-scrim-opacity, 1);
+    transition: opacity 0.25s ease;
     pointer-events: none;
     z-index: -1;
   }
@@ -1302,6 +1304,46 @@ function initThemeSwitcher() {
     return { url: "./wasm/scenes_c.wasm", isKnight: false, sceneId: idx - 21 };
   }
 
+  const clockEl = document.querySelector(".clock-container");
+  const CLOCK_SHADOW_OVERRIDES = {
+    "deep-reef": { opacity: "0.72" },
+    "desert-night": {
+      opacity: "0.84",
+      inset: "-8px -18px -8px -14px",
+      mid: "38%",
+      fade: "64%",
+      end: "90%"
+    },
+    "jal-mahal": {
+      opacity: "0.74",
+      inset: "-8px -18px -8px -14px",
+      mid: "38%",
+      fade: "64%",
+      end: "90%"
+    },
+    "kite-festival": { opacity: "0.75" },
+    "kyoto-dusk": { opacity: "0.86" },
+    "lake-pichola": { opacity: "0.75" },
+    "lantern-lake": {
+      opacity: "0.88",
+      inset: "-8px -18px -8px -14px",
+      mid: "38%",
+      fade: "64%",
+      end: "90%"
+    },
+    "ocean-sunset": { opacity: "0.72" }
+  };
+
+  function applyClockShadow(slug) {
+    if (!clockEl) return;
+    const o = CLOCK_SHADOW_OVERRIDES[slug] || {};
+    clockEl.style.setProperty("--clock-scrim-opacity", o.opacity || "1");
+    clockEl.style.setProperty("--clock-scrim-inset", o.inset || "-42px -72px -40px -52px");
+    clockEl.style.setProperty("--clock-scrim-mid", o.mid || "48%");
+    clockEl.style.setProperty("--clock-scrim-fade", o.fade || "74%");
+    clockEl.style.setProperty("--clock-scrim-end", o.end || "100%");
+  }
+
   async function applyTheme(slug) {
     let idx = THEMES.findIndex(t => t.slug === slug);
     if (idx < 0) idx = 0;
@@ -1309,6 +1351,7 @@ function initThemeSwitcher() {
     activeTheme = t.slug;
     try { localStorage.setItem("ascii-knight:theme", activeTheme); } catch (e) {}
     updateUI(idx);
+    applyClockShadow(t.slug);
 
     const seq = ++loadSeq;
     stopLoop();
