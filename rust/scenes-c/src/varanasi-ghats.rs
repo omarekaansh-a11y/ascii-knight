@@ -1,8 +1,11 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, PI, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, PI,
+    SCALE, W,
 };
 
-const HZ: usize = 60;
+const LOG_W: f32 = 200.0;
+const LOG_H: f32 = 100.0;
+const HZ: usize = 90;
 const HZ_F: f32 = 60.0;
 const END: f32 = 150.0;
 const GLOW_X: f32 = 156.0;
@@ -10,7 +13,7 @@ const GLOW_Y: f32 = HZ_F - 1.5;
 
 const RL: usize = 256;
 const CW: usize = 800;
-const CH: usize = HZ - 6;
+const CH: usize = HZ - 9;
 
 const SKY: u8 = 0;
 const WATER: u8 = 1;
@@ -215,10 +218,10 @@ impl VaranasiGhats {
         let mut warm = vec![0.0f32; N];
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let wl = wl_f(xc);
                 if y >= wl {
                     mat[k] = WATER;
@@ -444,10 +447,10 @@ impl VaranasiGhats {
                 }
 
                 if m == SKY {
-                    let veil = 0.92 + 0.16 * fbm(x as f32 * 0.05, r as f32 * 0.1, 3);
+                    let veil = 0.92 + 0.16 * fbm(xc * 0.05, y * 0.1, 3);
                     let hh = sky_heat(xc, y)
-                        + 0.05 * (fbm(x as f32 * 0.07 + 11.0, r as f32 * 0.16, 2) - 0.5)
-                        + 0.1 * (fbm(x as f32 * 0.025 + 3.0, r as f32 * 0.09 + 5.0, 3) - 0.5);
+                        + 0.05 * (fbm(xc * 0.07 + 11.0, y * 0.16, 2) - 0.5)
+                        + 0.1 * (fbm(xc * 0.025 + 3.0, y * 0.09 + 5.0, 3) - 0.5);
                     warm[k] = smooth(0.3, 0.9, hh);
                     let i = ramp_idx(hh);
                     cr = rt[i] * veil;
@@ -474,8 +477,9 @@ impl VaranasiGhats {
                 if m == SKY || m == WATER {
                     continue;
                 }
-                let toward = if (x as f32) < GLOW_X { 1isize } else { -1 };
-                let strong = 0.75 * (-(x as f32 - GLOW_X).abs() / 42.0).exp();
+                let xc = (x as f32 + 0.5) * INV_S;
+                let toward = if xc < GLOW_X { 1isize } else { -1 };
+                let strong = 0.75 * (-(xc - GLOW_X).abs() / 42.0).exp();
                 let mut a = 0.0f32;
                 if mat[(k as isize + toward) as usize] == SKY {
                     a = strong;
@@ -501,19 +505,21 @@ impl VaranasiGhats {
         }
 
         let mut step_lamps = Vec::new();
-        for x in 2..118 {
-            let s = sc_f(x as f32 + 0.5);
-            let r0 = step_top_f(x as f32 + 0.5).floor() as usize;
-            let r1 = (wl_f(x as f32 + 0.5) - 1.0).ceil() as usize;
+        for x in 3..177 {
+            let xc = (x as f32 + 0.5) * INV_S;
+            let s = sc_f(xc);
+            let r0 = (step_top_f(xc) * SCALE).floor() as usize;
+            let r1 = ((wl_f(xc) - 1.0) * SCALE).ceil() as usize;
             for r in r0..r1 {
                 let k = r * W + x;
                 if mat[k] != STEPS {
                     continue;
                 }
-                let dx36 = (x as f32 - 33.0) / 36.0;
+                let y = (r as f32 + 0.5) * INV_S;
+                let dx36 = (xc - 33.0) / 36.0;
                 let near = (-dx36 * dx36).exp();
-                if hash(x as i32 * 3 + 7, r as i32 * 5) < 0.035 * near + 0.006
-                    && ((wl_f(x as f32 + 0.5) - r as f32 - 0.5) / (1.6 * s)) % 1.0 < 0.3
+                if hash(x as i32 * 3 + 7, r as i32 * 5) < 0.02 * near + 0.004
+                    && ((wl_f(xc) - y) / (1.6 * s)) % 1.0 < 0.3
                 {
                     step_lamps.push((k, hash(x as i32, r as i32) * 40.0));
                 }
@@ -527,17 +533,18 @@ impl VaranasiGhats {
             let ly = step_top_f(x_l) - 0.4 * s + (wl_f(x_l) - step_top_f(x_l)) * 0.55 * hash(x_l as i32, 78).powi(2);
             let halo = 1.0 + 3.2 * s;
             let rad = (halo * 3.0).ceil();
-            let r0 = (ly - rad).floor().max(0.0) as usize;
-            let r1 = ((ly + rad).ceil() as usize).min(H);
-            let x0 = (x_l - rad).floor().max(0.0) as usize;
-            let x1 = ((x_l + rad).ceil() as usize).min(W);
+            let r0 = ((ly - rad) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((ly + rad) * SCALE).ceil() as usize).min(H);
+            let x0 = ((x_l - rad) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((x_l + rad) * SCALE).ceil() as usize).min(W);
             for r in r0..r1 {
+                let y = (r as f32 + 0.5) * INV_S;
                 for xx in x0..x1 {
                     let k = r * W + xx;
                     if mat[k] == WATER || mat[k] == SKY {
                         continue;
                     }
-                    let d = (xx as f32 + 0.5 - x_l).hypot(r as f32 + 0.5 - ly);
+                    let d = ((xx as f32 + 0.5) * INV_S - x_l).hypot(y - ly);
                     let d06 = d / 0.6;
                     let v = (-d06 * d06).exp() * 1.3 + (-d / 1.4).exp() * 0.12;
                     let p = (-d / halo).exp() * 0.3 * alb[k];
@@ -549,15 +556,16 @@ impl VaranasiGhats {
             let wl = wl_f(x_l);
             let width = 0.35 + 0.35 * s;
             let len = 9.0 * s;
-            for r in (wl.floor() as usize)..H {
-                let a = (-(r as f32 + 0.5 - wl) / len).exp() * 0.5;
+            for r in ((wl * SCALE).floor() as usize)..H {
+                let y = (r as f32 + 0.5) * INV_S;
+                let a = (-(y - wl).max(0.0) / len).exp() * 0.5;
                 if a < 0.01 {
                     break;
                 }
-                let xx0 = (x_l - 3.0).floor().max(0.0) as usize;
-                let xx1 = ((x_l + 3.0).ceil() as usize).min(W);
+                let xx0 = ((x_l - 3.0) * SCALE).floor().max(0.0) as usize;
+                let xx1 = (((x_l + 3.0) * SCALE).ceil() as usize).min(W);
                 for xx in xx0..xx1 {
-                    let xw = (xx as f32 + 0.5 - x_l) / width;
+                    let xw = ((xx as f32 + 0.5) * INV_S - x_l) / width;
                     sref[r * W + xx] += a * (-xw * xw).exp();
                 }
             }
@@ -569,24 +577,27 @@ impl VaranasiGhats {
         let mut refl2 = vec![0.0f32; N];
         let mut mir_k = vec![-1i32; N];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 if mat[k] != WATER {
                     continue;
                 }
-                let wl = wl_f(x as f32 + 0.5);
-                let d = r as f32 + 0.5 - wl;
+                let xc = (x as f32 + 0.5) * INV_S;
+                let wl = wl_f(xc);
+                let d = y - wl;
                 let mut ar = 0.0f32;
                 let mut ag = 0.0f32;
                 let mut ab = 0.0f32;
                 for o in 0..2 {
                     let ym = wl - d * 0.85 - 0.4 - o as f32 * 0.8;
-                    let q = if ym < 0.0 {
+                    let ym_p = (ym * SCALE).floor() as isize;
+                    let q = if ym_p < 0 {
                         -1isize
                     } else {
-                        ym.floor() as isize * W as isize + x as isize
+                        ym_p * W as isize + x as isize
                     };
-                    let i = ramp_idx(sky_heat(x as f32 + 0.5, (wl - d * 0.36 - 1.0 - o as f32 * 0.6).max(0.0)));
+                    let i = ramp_idx(sky_heat(xc, (wl - d * 0.36 - 1.0 - o as f32 * 0.6).max(0.0)));
                     let (cr, cg, cb) = if q < 0 || mat[q as usize] == WATER || mat[q as usize] == SKY {
                         (rt[i], rt[i + 1], rt[i + 2])
                     } else {
@@ -600,7 +611,7 @@ impl VaranasiGhats {
                     ag += cg;
                     ab += cb;
                 }
-                let a = 0.8 - 0.4 * smooth(HZ_F, H as f32, r as f32);
+                let a = 0.8 - 0.4 * smooth(HZ_F, LOG_H, y);
                 refl0[k] = (ar / 2.0) * a;
                 refl1[k] = (ag / 2.0) * a;
                 refl2[k] = (ab / 2.0) * a;
@@ -610,7 +621,7 @@ impl VaranasiGhats {
         let mut cover = vec![0.0f32; CW * CH];
         let mut clit = vec![0.0f32; CW * CH];
         for r in 0..CH {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
                 let d = cloud_density(x as f32, y);
                 cover[r * CW + x] = smooth(0.47, 0.62, d);
@@ -653,18 +664,18 @@ impl VaranasiGhats {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn add_glow(&mut self, fx: f32, fy: f32, core: f32, halo: f32, amp: f32) {
         let rad = (halo * 3.2).ceil();
-        let r0 = (fy - rad).floor().max(0.0) as usize;
-        let r1 = ((fy + rad).ceil() as usize).min(H);
-        let x0 = (fx - rad).floor().max(0.0) as usize;
-        let x1 = ((fx + rad).ceil() as usize).min(W);
+        let r0 = ((fy - rad) * SCALE).floor().max(0.0) as usize;
+        let r1 = (((fy + rad) * SCALE).ceil() as usize).min(H);
+        let x0 = ((fx - rad) * SCALE).floor().max(0.0) as usize;
+        let x1 = (((fx + rad) * SCALE).ceil() as usize).min(W);
         for r in r0..r1 {
+            let dy = ((r as f32 + 0.5) * INV_S - fy) * 0.85;
             for x in x0..x1 {
                 let k = r * W + x;
-                let dx = x as f32 + 0.5 - fx;
-                let dy = (r as f32 + 0.5 - fy) * 0.85;
+                let dx = (x as f32 + 0.5) * INV_S - fx;
                 let d = dx.hypot(dy);
                 let am = if self.mat[k] == FIG { amp * 0.15 } else { amp };
                 let dc = d / core;
@@ -677,21 +688,22 @@ impl VaranasiGhats {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn add_wash(&mut self, fx: f32, fy: f32, halo: f32, amp: f32) {
         let rad = (halo * 2.6).ceil();
-        let r0 = (fy - rad).floor().max(0.0) as usize;
-        let r1 = ((fy + rad).ceil() as usize).min(H);
-        let x0 = (fx - rad).floor().max(0.0) as usize;
-        let x1 = ((fx + rad).ceil() as usize).min(W);
+        let r0 = ((fy - rad) * SCALE).floor().max(0.0) as usize;
+        let r1 = (((fy + rad) * SCALE).ceil() as usize).min(H);
+        let x0 = ((fx - rad) * SCALE).floor().max(0.0) as usize;
+        let x1 = (((fx + rad) * SCALE).ceil() as usize).min(W);
         for r in r0..r1 {
+            let py = (r as f32 + 0.5) * INV_S;
             for x in x0..x1 {
                 let k = r * W + x;
                 let a = self.alb[k];
                 if a == 0.0 {
                     continue;
                 }
-                let d = (x as f32 + 0.5 - fx).hypot(r as f32 + 0.5 - fy);
+                let d = ((x as f32 + 0.5) * INV_S - fx).hypot(py - fy);
                 let v = (-d / halo).exp() * amp * a;
                 self.dyn0[k] += v * WASH[0];
                 self.dyn1[k] += v * WASH[1];
@@ -700,21 +712,21 @@ impl VaranasiGhats {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn add_streak(&mut self, fx: f32, wl: f32, width: f32, len: f32, amp: f32) {
-        let r0 = wl.floor().max(0.0) as usize;
-        let x0 = (fx - 3.0 * width - 1.0).floor().max(0.0) as usize;
-        let x1 = ((fx + 3.0 * width + 1.0).ceil() as usize).min(W);
+        let r0 = (wl * SCALE).floor().max(0.0) as usize;
+        let x0 = ((fx - 3.0 * width - 1.0) * SCALE).floor().max(0.0) as usize;
+        let x1 = (((fx + 3.0 * width + 1.0) * SCALE).ceil() as usize).min(W);
         for r in r0..H {
-            let dy = r as f32 + 0.5 - wl;
-            let a = (-dy / len).exp() * amp * smooth(-0.5, 1.0, dy);
-            if a < 0.01 {
+            let dy = (r as f32 + 0.5) * INV_S - wl;
+            let a = (-dy.max(0.0) / len).exp() * amp * smooth(-0.5, 1.0, dy);
+            if a < 0.01 && dy > 0.0 {
                 break;
             }
             for x in x0..x1 {
                 let k = r * W + x;
                 if self.mat[k] == WATER {
-                    let xw = (x as f32 + 0.5 - fx) / width;
+                    let xw = ((x as f32 + 0.5) * INV_S - fx) / width;
                     self.dref[k] += a * (-xw * xw).exp();
                 }
             }
@@ -740,14 +752,14 @@ impl VaranasiGhats {
             let ex = fx - sx0;
             let ey = fy + 0.6 * u - sy0;
             let el = ex * ex + ey * ey;
-            let r0 = (sy0.min(fy) - 1.0).floor().max(0.0) as usize;
-            let r1 = ((sy0.max(fy) + 1.0).ceil() as usize).min(H - 1);
-            let x0 = (sx0.min(fx) - 1.0).floor().max(0.0) as usize;
-            let x1 = ((sx0.max(fx) + 1.0).ceil() as usize).min(W - 1);
+            let r0 = ((sy0.min(fy) - 1.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((sy0.max(fy) + 1.0) * SCALE).ceil() as usize).min(H - 1);
+            let x0 = ((sx0.min(fx) - 1.0) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((sx0.max(fx) + 1.0) * SCALE).ceil() as usize).min(W - 1);
             for r in r0..=r1 {
+                let py = (r as f32 + 0.5) * INV_S - sy0;
                 for x in x0..=x1 {
-                    let px = x as f32 + 0.5 - sx0;
-                    let py = r as f32 + 0.5 - sy0;
+                    let px = (x as f32 + 0.5) * INV_S - sx0;
                     let q = clamp01((px * ex + py * ey) / el);
                     if (px - q * ex).hypot(py - q * ey) < 0.28 * u {
                         self.arm[r * W + x] = 1;
@@ -769,9 +781,9 @@ impl VaranasiGhats {
 
         for idx in 0..self.diyas.len() {
             let [x0, y, ph, sz] = self.diyas[idx];
-            let near = (y - HZ_F) / (H as f32 - HZ_F);
+            let near = (y - HZ_F) / (LOG_H - HZ_F);
             let x = (x0 + t * (0.25 + 0.9 * near)).rem_euclid(260.0) - 30.0;
-            if x < -3.0 || x > W as f32 + 3.0 || y < wl_f(x) + 0.8 {
+            if x < -3.0 || x > LOG_W + 3.0 || y < wl_f(x) + 0.8 {
                 continue;
             }
             let fl = 0.8 + 0.2 * (t * 9.0 + ph).sin();
@@ -785,8 +797,9 @@ impl VaranasiGhats {
         let by = 71.0 + (t * 0.9).sin() * 0.15;
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let m = self.mat[k];
                 let mut cr = self.sr[k];
@@ -798,7 +811,7 @@ impl VaranasiGhats {
 
                 if m == SKY {
                     if r < CH {
-                        let sx = x as f32 + drift;
+                        let sx = px + drift;
                         let ix_f = sx.floor();
                         let fx = sx - ix_f;
                         let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
@@ -826,20 +839,20 @@ impl VaranasiGhats {
                         }
                     }
                 } else if m == WATER {
-                    let v = (y - HZ_F) / (H as f32 - HZ_F);
-                    let w = 0.6 * noise(x as f32 * 0.05 + t * 0.08, y * 0.45 - t * 0.45)
-                        + 0.4 * noise(x as f32 * 0.16 - t * 0.15, y * 0.95 - t * 0.9);
+                    let v = (y - HZ_F) / (LOG_H - HZ_F);
+                    let w = 0.6 * noise(px * 0.05 + t * 0.08, y * 0.45 - t * 0.45)
+                        + 0.4 * noise(px * 0.16 - t * 0.15, y * 0.95 - t * 0.9);
                     let swell = 0.55 + 0.9 * w;
                     cr = 0.035 * swell;
                     cg = 0.045 * swell;
                     cb = 0.12 * swell;
-                    let wob = (noise(x as f32 * 0.04 + 7.0, y * 0.3 - t * 0.6) - 0.5) * (1.2 + 4.0 * v);
-                    let sx = (x as f32 + wob).clamp(0.0, W as f32 - 1.001);
+                    let wob = (noise(px * 0.04 + 7.0, y * 0.3 - t * 0.6) - 0.5) * (1.2 + 4.0 * v);
+                    let sx = ((px + wob) * SCALE).clamp(0.0, W as f32 - 1.001);
                     let sx_i = sx as usize;
                     let i0 = r * W + sx_i;
                     let fx = sx - sx_i as f32;
-                    let dash = smooth(0.25, 0.75, noise(x as f32 * 0.12 + 3.0, y * 0.8 - t * 1.1));
-                    let rdx = (x as f32 + 0.5 - GLOW_X) / 15.0;
+                    let dash = smooth(0.25, 0.75, noise(px * 0.12 + 3.0, y * 0.8 - t * 1.1));
+                    let rdx = (px - GLOW_X) / 15.0;
                     let reach = (-rdx * rdx).exp() * smooth(HZ_F + 2.5, HZ_F + 5.5, y);
                     let da = mix(0.15 + 1.1 * dash, 0.7 + 0.5 * dash, reach);
                     cr += (self.refl0[i0] + (self.refl0[i0 + 1] - self.refl0[i0]) * fx) * da;
@@ -860,31 +873,31 @@ impl VaranasiGhats {
                     cg += fl * FLAME[1];
                     cb += fl * FLAME[2];
                     let gw = 1.3 + (y - HZ_F) * 0.15;
-                    let gx = (x as f32 + 0.5 - GLOW_X) / gw;
+                    let gx = (px - GLOW_X) / gw;
                     if gx > -3.0 && gx < 3.0 {
                         let road = (-gx * gx).exp() * (-(y - HZ_F) / 24.0).exp();
-                        let rip = noise(x as f32 * 0.45 + y * 0.1 - t * 0.3, y * 1.3 - t * 1.6);
+                        let rip = noise(px * 0.45 + y * 0.1 - t * 0.3, y * 1.3 - t * 1.6);
                         let glint = smooth(0.42, 0.78, 0.45 * w + 0.55 * rip) * road;
                         cr += glint + 0.12 * road;
                         cg += 0.78 * glint + 0.07 * road;
                         cb += 0.42 * glint + 0.04 * road;
                     }
                     floor = 0.12;
-                    fade = smooth(H as f32 + 4.0, H as f32 - 16.0, y);
+                    fade = smooth(LOG_H + 4.0, LOG_H - 16.0, y);
                 }
 
-                let lx = x as f32 + 0.5 - bx;
-                if lx > -14.0 && lx < 15.0 && (r as f32) > by - 11.0 && (r as f32) < by + 11.0 {
+                let lx = px - bx;
+                if lx > -14.0 && lx < 15.0 && y > by - 11.0 && y < by + 11.0 {
                     let bs = 0.85f32;
                     let mut cov = 0.0f32;
                     let mut rc = 0.0f32;
                     for sy2 in 0..2 {
                         for sx2 in 0..2 {
-                            let px = (lx - 0.25 + sx2 as f32 * 0.5) / bs;
-                            let py = (by - (r as f32 + 0.25 + sy2 as f32 * 0.5)) / bs;
-                            cov += boat_at(px, py);
+                            let bpx = (lx + (-0.25 + sx2 as f32 * 0.5) * INV_S) / bs;
+                            let bpy = (by - (y + (-0.25 + sy2 as f32 * 0.5) * INV_S)) / bs;
+                            cov += boat_at(bpx, bpy);
                             if m == WATER {
-                                rc += boat_at(px, -py * 0.9);
+                                rc += boat_at(bpx, -bpy * 0.9);
                             }
                         }
                     }

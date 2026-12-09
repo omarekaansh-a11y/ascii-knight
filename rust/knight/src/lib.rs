@@ -62,6 +62,7 @@ const G_DOT: i8 = 5;
 const CLOAK_PAD: usize = 8;
 const K_STRIDE: usize = KC + CLOAK_PAD;
 const NP: usize = 22;
+const DETAIL: f32 = 1.5;
 
 #[inline(always)]
 fn clamp01(x: f32) -> f32 {
@@ -209,16 +210,18 @@ impl KnightState {
         let rows = (rows as usize).max(1);
         let n = cols * rows;
 
-        let kx = ((cols as i32 - KC as i32) as f32 * 0.5).floor() as i32;
-        let ky = rows as i32 - KR as i32;
+        let kc_hi = (KC as f32 * DETAIL).round() as i32;
+        let kr_hi = (KR as f32 * DETAIL).round() as i32;
+        let kx = ((cols as i32 - kc_hi) as f32 * 0.5).floor() as i32;
+        let ky = rows as i32 - kr_hi;
 
         let mut xc = Vec::with_capacity(cols);
         for c in 0..cols {
-            xc.push((c as f32 + 0.5) * 0.5);
+            xc.push((c as f32 + 0.5) * 0.5 / DETAIL);
         }
         let mut yr = Vec::with_capacity(rows);
         for r in 0..rows {
-            yr.push(r as f32 + 0.5);
+            yr.push((r as f32 + 0.5) / DETAIL);
         }
 
         let mut cell_hash = Vec::with_capacity(n);
@@ -268,8 +271,8 @@ impl KnightState {
             }
         }
 
-        let ox = kx as f32 * 0.5;
-        let oy = ky as f32;
+        let ox = kx as f32 * 0.5 / DETAIL;
+        let oy = ky as f32 / DETAIL;
 
         let mut av = [0.0f32; 20];
         let mut s_pow = [0.0f32; 20];
@@ -377,14 +380,16 @@ impl KnightState {
             });
         }
 
-        let h0 = rows as f32 * HORIZON;
+        let logical_cols = cols as f32 / DETAIL;
+        let logical_rows = rows as f32 / DETAIL;
+        let h0 = logical_rows * HORIZON;
         let n_blades = ((cols as f32) * 5.5).round() as usize;
         let mut blades = Vec::with_capacity(n_blades);
         for k in 0..n_blades {
             let ki = k as i32;
             let depth = rnd(ki, 1).powf(0.75);
-            let x = rnd(ki, 2) * cols as f32 * 0.5;
-            let y = h0 + depth * (rows as f32 + 3.0 - h0);
+            let x = rnd(ki, 2) * logical_cols * 0.5;
+            let y = h0 + depth * (logical_rows + 3.0 - h0);
             let h = (0.8 + 10.0 * GRASS_HEIGHT * depth * depth)
                 * (0.45 + 1.0 * rnd(ki, 3).powf(1.4))
                 * (0.8 + 0.2 * GRASS_HEIGHT);
@@ -417,14 +422,14 @@ impl KnightState {
             });
         }
         blades.sort_by(|a, b| a.y.total_cmp(&b.y));
-        let front_from = blades.iter().position(|b| b.y > rows as f32 - 4.0);
+        let front_from = blades.iter().position(|b| b.y > logical_rows - 4.0);
         for (k, b) in blades.iter_mut().enumerate() {
             if let Some(ff) = front_from {
                 if k >= ff && b.h > 10.0 {
                     b.h = 10.0;
                 }
             }
-            let steps = (b.h.round() as usize).max(1);
+            let steps = ((b.h * DETAIL).round() as usize).max(1);
             b.steps = steps;
             b.inv_steps = 1.0 / steps as f32;
         }
@@ -435,7 +440,7 @@ impl KnightState {
             let ki = k as i32;
             fluffs.push(Fluff {
                 k,
-                x0: rnd(ki, 11) * cols as f32 * 0.5,
+                x0: rnd(ki, 11) * logical_cols * 0.5,
                 y0: h0 * (0.25 + 0.95 * rnd(ki, 12)),
                 laps: (1 + (k % 2)) as f32,
                 bob: 1.0 + 3.0 * rnd(ki, 13),
@@ -540,8 +545,8 @@ impl KnightState {
             self.seg[o + 8] = av[s + 1] - av[s];
         }
 
-        let r0 = ((ymin - maxw - 1.0).floor().max(0.0) as usize).min(self.rows);
-        let r1 = ((ymax + maxw + 1.0).ceil().max(0.0) as usize).min(self.rows);
+        let r0 = (((ymin - maxw - 1.0) * DETAIL).floor().max(0.0) as usize).min(self.rows);
+        let r1 = (((ymax + maxw + 1.0) * DETAIL).ceil().max(0.0) as usize).min(self.rows);
         let t_phase = -TAU * (t / LOOP) + ph + PI * 0.5;
 
         let red_r0 = RED_DARK[0];
@@ -571,8 +576,8 @@ impl KnightState {
             if rx0 > rx1 {
                 continue;
             }
-            let c0 = ((rx0 * 2.0).floor().max(0.0) as usize).min(self.cols);
-            let c1 = ((rx1 * 2.0).ceil().max(0.0) as usize).min(self.cols);
+            let c0 = (((rx0 * 2.0 * DETAIL).floor().max(0.0)) as usize).min(self.cols);
+            let c1 = (((rx1 * 2.0 * DETAIL).ceil().max(0.0)) as usize).min(self.cols);
             let row_off = r * self.cols;
             for c in c0..c1 {
                 let px = self.xc[c];
@@ -710,8 +715,8 @@ impl KnightState {
             let dist = ph * dist_scale;
             let x = at[0] + s.dir_x * dist + 1.5 * (TAU * ph * 2.0 + pf).sin();
             let y = at[1] + s.dir_y * dist - ph * lift_scale;
-            let c = (x * 2.0).floor() as i32;
-            let r = y.floor() as i32;
+            let c = (x * 2.0 * DETAIL).floor() as i32;
+            let r = (y * DETAIL).floor() as i32;
             if c < 0 || c >= self.cols as i32 || r < 0 || r >= self.rows as i32 {
                 continue;
             }
@@ -769,8 +774,8 @@ impl KnightState {
                 let u2 = u * u;
                 let x = bx + lean_h * u2;
                 let y = by - h * u;
-                let r = y.floor() as i32;
-                let c = (x * 2.0).floor() as i32;
+                let r = (y * DETAIL).floor() as i32;
+                let c = (x * 2.0 * DETAIL).floor() as i32;
                 if r < 0 || r >= self.rows as i32 || c < 0 || c >= self.cols as i32 {
                     continue;
                 }
@@ -806,15 +811,15 @@ impl KnightState {
     }
 
     fn fluff(&mut self, t: f32) {
-        let span = self.cols as f32 * 0.5;
+        let span = (self.cols as f32 / DETAIL) * 0.5;
         let t_p2 = t / P2;
         let tau_t = TAU * t_p2;
         for idx in 0..self.fluffs.len() {
             let f = &self.fluffs[idx];
             let x = (f.x0 + span * f.laps * t_p2).rem_euclid(span);
             let y = f.y0 + f.bob * (tau_t + f.ph).sin();
-            let r = y.floor() as i32;
-            let c = (x * 2.0).floor() as i32;
+            let r = (y * DETAIL).floor() as i32;
+            let c = (x * 2.0 * DETAIL).floor() as i32;
             if r < 0 || r >= self.rows as i32 || c < 0 || c >= self.cols as i32 {
                 continue;
             }
@@ -846,20 +851,25 @@ impl KnightState {
         let breath = BREATH * (0.5 - 0.5 * (TAU * t_p2).cos());
         let sway = SWAY * (TAU * t_p2 + 0.8).sin();
 
-        for r in 0..KR {
+        let kr_hi = (KR as f32 * DETAIL).round() as usize;
+        let ks_hi = (K_STRIDE as f32 * DETAIL).round() as usize;
+        let inv_detail = 1.0 / DETAIL;
+
+        for r in 0..kr_hi {
             let out_r = r as i32 + self.ky;
             if out_r < 0 || out_r >= self.rows as i32 {
                 continue;
             }
-            let wgt = smoothstep(KR as f32 * 0.92, KR as f32 * 0.35, r as f32);
-            let row_lift = r as f32 + breath * wgt;
+            let rf = r as f32 * inv_detail;
+            let wgt = smoothstep(KR as f32 * 0.92, KR as f32 * 0.35, rf);
+            let row_lift = rf + breath * wgt;
             let row_sway = sway * wgt * wgt;
-            let row_wave2 = 0.3 * (TAU * (2.0 * t_loop - r as f32 / 9.0) + 1.1).sin();
-            let row_phase1 = t_loop - r as f32 / 22.0;
-            let w_row_off = r * K_STRIDE;
+            let row_wave2 = 0.3 * (TAU * (2.0 * t_loop - rf / 9.0) + 1.1).sin();
+            let row_phase1 = t_loop - rf / 22.0;
+            let w_row_off = (rf as usize).min(KR - 1) * K_STRIDE;
             let out_row_off = out_r as usize * self.cols;
 
-            for c in 0..K_STRIDE {
+            for c in 0..ks_hi {
                 let out_c = c as i32 + self.kx;
                 if out_c >= self.cols as i32 {
                     break;
@@ -867,18 +877,19 @@ impl KnightState {
                 if out_c < 0 {
                     continue;
                 }
-                let w = self.cloak_w[w_row_off + c];
+                let cf = c as f32 * inv_detail;
+                let w = self.cloak_w[w_row_off + (cf as usize).min(K_STRIDE - 1)];
                 let mut dx = 0.0f32;
                 let mut dy = 0.0f32;
                 if w > 0.0 {
                     dx = CLOAK
                         * w
                         * (0.35
-                            + 0.55 * (TAU * (row_phase1 - c as f32 / 45.0)).sin()
+                            + 0.55 * (TAU * (row_phase1 - cf / 45.0)).sin()
                             + row_wave2);
-                    dy = 0.35 * CLOAK * w * (TAU * (t_loop - c as f32 / 16.0) + 0.5).sin();
+                    dy = 0.35 * CLOAK * w * (TAU * (t_loop - cf / 16.0) + 0.5).sin();
                 }
-                let sx = c as f32 - dx + row_sway;
+                let sx = cf - dx + row_sway;
                 let sy = row_lift - dy;
                 let l = self.sample_knight(sx, sy);
                 let i = out_row_off + out_c as usize;

@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W,
 };
 
 const PALETTE: [[u8; 3]; 38] = [
@@ -30,7 +30,7 @@ const RISE_T: f32 = 150.0;
 const TW: usize = 192;
 const TH: usize = 96;
 
-#[inline]
+#[inline(always)]
 fn bowl(q: f32, r: f32) -> f32 {
     let rim = (q - 1.0) / 0.25;
     r * ((if q < 1.0 { -0.36 * (1.0 - q * q) } else { 0.0 }) + 0.14 * (-rim * rim).exp())
@@ -162,7 +162,7 @@ impl Earthrise {
         let cam_y = height(0.0, 7.0) + CAM_H;
 
         for c in 0..W {
-            let dir = (c as f32 + 0.5 - W as f32 / 2.0) / F;
+            let dir = ((c as f32 + 0.5) * INV_S - 100.0) / F;
             let mut top_r = H as i32;
             let mut z = 26.0f32;
             let mut prev_y = 0.0f32;
@@ -172,7 +172,7 @@ impl Earthrise {
                 let x = dir * z;
                 let hy = height(x, z);
                 let y = hy - (z * z) / (2.0 * RM);
-                let yf = EYE - (F * (y - cam_y)) / z;
+                let yf = (EYE - (F * (y - cam_y)) / z) * SCALE;
                 let r0 = ((yf - 0.5).ceil() as i32).max(0);
                 for r in r0..top_r {
                     let a = if prev_f > yf + 1e-6 {
@@ -243,10 +243,12 @@ impl Earthrise {
                     + 0.3 * (fbm_p(px * 0.35, pz * 0.35, 2, 0.0) - 0.5)
                     - 0.22 * smooth(0.46, 0.64, fbm_p(px * 0.0035, pz * 0.0035 + 20.0, 3, 0.0));
                 let ls = if lam > 0.0 { ((0.2 * lam) / (lam + mu) + 2.6 * lam) * lit } else { 0.0 };
-                let vig = 1.0 - 0.3 * smooth(84.0, 102.0, r as f32) * smooth(30.0, 100.0, (x as f32 - 100.0).abs());
+                let ly = (r as f32 + 0.5) * INV_S;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let vig = 1.0 - 0.3 * smooth(84.0, 102.0, ly) * smooth(30.0, 100.0, (lx - 100.0).abs());
                 let mut b = (1.0 - (-ls * 1.5).exp()) * albedo * vig;
                 let crest = r as i32 - top[x];
-                if crest < 2 && lit > 0.2 {
+                if crest < 3 && lit > 0.2 {
                     b = b.max((if crest != 0 { 0.55 } else { 0.85 }) * albedo);
                 }
                 let fill = if lit > 0.02 || b > 0.03 { 0.008 + 0.007 * clamp01(-hz / nl + 0.5) } else { 0.0 };
@@ -258,20 +260,22 @@ impl Earthrise {
         }
 
         let near = |x: usize, r: usize| -> bool {
-            let dx = x as f32 + 0.5 - EC_X;
-            let dy = r as f32 + 0.5 - (EC_Y - RISE / 2.0);
+            let dx = (x as f32 + 0.5) * INV_S - EC_X;
+            let dy = (r as f32 + 0.5) * INV_S - (EC_Y - RISE / 2.0);
             (dx * dx + dy * dy).sqrt() < 2.0 * ER
         };
         for r in 0..H {
+            let ly = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 if ground[k] != 0 {
                     continue;
                 }
-                let band_d = (r as f32 - (4.0 + x as f32 * 0.32)) / 1.05;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let band_d = (ly - (4.0 + lx * 0.32)) / 1.05;
                 let band = (-((band_d / 10.0).powi(2))).exp()
-                    * smooth(0.35, 0.65, fbm_p(x as f32 * 0.05, r as f32 * 0.08, 3, 0.0))
-                    * smooth(120.0, 70.0, x as f32);
+                    * smooth(0.35, 0.65, fbm_p(lx * 0.05, ly * 0.08, 3, 0.0))
+                    * smooth(120.0, 70.0, lx);
                 let (mut cr, mut cg, mut cb) = (0.0f32, 0.0f32, 0.0f32);
                 let hs = hash((x * 3 + 1) as i32, (r * 7 + 2) as i32);
                 if hs > 0.994 - 0.05 * band && !near(x, r) {
@@ -401,10 +405,10 @@ impl Earthrise {
         let nod = 0.22f32;
 
         let mut box_cells = Vec::new();
-        let r_start = ((EC_Y - RISE - ER - 13.0) as isize).max(0) as usize;
-        let r_end = ((EC_Y + ER + 2.0) as isize).min((H - 1) as isize) as usize;
-        let x_start = ((EC_X - ER - 13.0) as isize).max(0) as usize;
-        let x_end = ((EC_X + ER + 13.0) as isize).min((W - 1) as isize) as usize;
+        let r_start = ((EC_Y - RISE - ER - 13.0) * SCALE).floor().max(0.0) as usize;
+        let r_end = ((EC_Y + ER + 2.0) * SCALE).ceil().min((H - 1) as f32) as usize;
+        let x_start = ((EC_X - ER - 13.0) * SCALE).floor().max(0.0) as usize;
+        let x_end = ((EC_X + ER + 13.0) * SCALE).ceil().min((W - 1) as f32) as usize;
         for r in r_start..=r_end {
             for x in x_start..=x_end {
                 if ground[r * W + x] == 0 {
@@ -418,9 +422,11 @@ impl Earthrise {
         ];
         let mut twinkle = Vec::new();
         for &(x, r, s, p) in &bright {
+            let bx = (x as f32 * SCALE).round() as i32;
+            let br = (r as f32 * SCALE).round() as i32;
             for &(ox, oy, w) in &[(0i32, 0i32, 1.0f32), (-1, 0, 0.2), (1, 0, 0.2), (0, -1, 0.2), (0, 1, 0.2)] {
-                let xx = x + ox;
-                let rr = r + oy;
+                let xx = bx + ox;
+                let rr = br + oy;
                 if xx >= 0 && xx < W as i32 && rr >= 0 && rr < H as i32 {
                     let k = rr as usize * W + xx as usize;
                     if ground[k] == 0 {
@@ -461,7 +467,7 @@ impl Earthrise {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn dot(lut: &mut PaletteLut, cells: &mut [u8], k: usize, x: usize, r: usize, cr: f32, cg: f32, cb: f32, floor: f32, cap: f32) {
         let peak = cr.max(cg).max(cb).max(1e-4);
         let level = clamp01(floor + (1.0 - floor) * peak.powf(0.85) * 0.95);
@@ -484,7 +490,7 @@ impl Earthrise {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn sample(a: &[f32], lon: f32, vy: f32) -> f32 {
         let fx = (lon / core::f32::consts::TAU).rem_euclid(1.0) * TW as f32;
         let x0 = (fx.floor() as usize) % TW;
@@ -513,8 +519,8 @@ impl Earthrise {
             let mut cb = self.sb[k];
             let mut cap = self.scap[k];
             let mut floor = 0.0f32;
-            let dx = x as f32 + 0.5 - EC_X;
-            let dy = r as f32 + 0.5 - ey;
+            let dx = (x as f32 + 0.5) * INV_S - EC_X;
+            let dy = (r as f32 + 0.5) * INV_S - ey;
             let d = (dx * dx + dy * dy).sqrt();
             if d >= ER - 1.0 && d < ER + 12.0 {
                 let side = smooth(-0.3, 0.75, (dx * self.l_dir[0] - dy * self.l_dir[1]) / d);

@@ -1,6 +1,8 @@
-pub const W: usize = 200;
-pub const H: usize = 100;
+pub const W: usize = 300;
+pub const H: usize = 150;
 pub const N: usize = W * H;
+pub const INV_S: f32 = 2.0 / 3.0;
+pub const SCALE: f32 = 1.5;
 
 /// UTF-32 codepoints for "·•●" (indices 0, 1, 2). Space is 255 (empty).
 pub const GLYPHS: [u32; 3] = [0x00B7, 0x2022, 0x25CF];
@@ -14,7 +16,7 @@ pub const BAYER: [f32; 16] = [
     15.0 / 16.0 - 0.47, 7.0 / 16.0 - 0.47, 13.0 / 16.0 - 0.47,  5.0 / 16.0 - 0.47,
 ];
 
-#[inline]
+#[inline(always)]
 pub fn clamp01(v: f32) -> f32 {
     if v < 0.0 {
         0.0
@@ -25,25 +27,25 @@ pub fn clamp01(v: f32) -> f32 {
     }
 }
 
-#[inline]
+#[inline(always)]
 pub fn smooth(a: f32, b: f32, v: f32) -> f32 {
     let k = clamp01((v - a) / (b - a));
     k * k * (3.0 - 2.0 * k)
 }
 
-#[inline]
+#[inline(always)]
 pub fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
 
-#[inline]
+#[inline(always)]
 pub fn hash(x: i32, y: i32) -> f32 {
     let mut h = x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263)) as u32;
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     ((h ^ (h >> 16)) as f32) / 4294967296.0
 }
 
-#[inline]
+#[inline(always)]
 pub fn noise(x: f32, y: f32) -> f32 {
     let xi = x.floor() as i32;
     let yi = y.floor() as i32;
@@ -58,7 +60,7 @@ pub fn noise(x: f32, y: f32) -> f32 {
     a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
 }
 
-#[inline]
+#[inline(always)]
 pub fn noise_p(x: f32, y: f32, period: i32) -> f32 {
     let xi = x.floor() as i32;
     let yi = y.floor() as i32;
@@ -79,7 +81,7 @@ pub fn noise_p(x: f32, y: f32, period: i32) -> f32 {
     a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
 }
 
-#[inline]
+#[inline(always)]
 pub fn fbm(x: f32, y: f32, octaves: usize) -> f32 {
     let mut s = 0.0;
     let mut n = 0.0;
@@ -94,7 +96,7 @@ pub fn fbm(x: f32, y: f32, octaves: usize) -> f32 {
     s / n
 }
 
-#[inline]
+#[inline(always)]
 pub fn fbm_p(x: f32, y: f32, octaves: usize, period: f32) -> f32 {
     let mut s = 0.0;
     let mut n = 0.0;
@@ -109,7 +111,7 @@ pub fn fbm_p(x: f32, y: f32, octaves: usize, period: f32) -> f32 {
     s / n
 }
 
-#[inline]
+#[inline(always)]
 pub fn ridged(x: f32, y: f32, octaves: usize) -> f32 {
     let mut s = 0.0;
     let mut n = 0.0;
@@ -138,7 +140,7 @@ impl PaletteLut {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn nearest(&mut self, r: f32, g: f32, b: f32) -> u8 {
         let ri = ((r * 31.99) as usize).min(31);
         let gi = ((g * 31.99) as usize).min(31);
@@ -164,7 +166,7 @@ impl PaletteLut {
         best
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_halftone(
         &mut self,
         cells: &mut [u8],

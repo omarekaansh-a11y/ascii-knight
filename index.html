@@ -1250,7 +1250,7 @@ function initThemeSwitcher() {
     if (swatchEl) swatchEl.style.background = t.ground;
     const items = menuEl.children;
     for (let i = 0; i < items.length; i++) {
-      items[i].classList.toggle("active", i === idx);
+      items[i].classList.toggle("active", items[i].dataset.slug === t.slug);
     }
   }
 
@@ -1367,8 +1367,8 @@ function initThemeSwitcher() {
 
         let cols, rows, cellAspect, fps;
         if (target.isKnight) {
-          rows = ROWS;
-          cols = COLS;
+          rows = Math.round(ROWS * 1.5);
+          cols = Math.round(COLS * 1.5);
           exp.init(cols, rows);
           cellAspect = CH / Math.max(1, CW);
           fps = FPS;
@@ -1403,9 +1403,11 @@ function initThemeSwitcher() {
           renderer.renderCellBuffer(cells, tSec);
         };
         wasmResizeFn = (newCols, newRows) => {
-          if (target.isKnight && newCols && newRows && (Math.abs(newCols - cols) > 4 || Math.abs(newRows - rows) > 4)) {
-            cols = newCols;
-            rows = newRows;
+          const hiCols = Math.round((newCols || 0) * 1.5);
+          const hiRows = Math.round((newRows || 0) * 1.5);
+          if (target.isKnight && hiCols && hiRows && (Math.abs(hiCols - cols) > 6 || Math.abs(hiRows - rows) > 6)) {
+            cols = hiCols;
+            rows = hiRows;
             exp.init(cols, rows);
             const g = new Uint32Array(exp.memory.buffer, exp.get_glyphs_ptr(), exp.get_glyphs_len()).slice();
             renderer.setWallpaper({
@@ -1464,10 +1466,27 @@ function initThemeSwitcher() {
     }
   }
 
+  const randBtn = document.createElement("button");
+  randBtn.type = "button";
+  randBtn.className = "theme-item";
+  randBtn.setAttribute("role", "option");
+  randBtn.innerHTML = `<span class="theme-swatch" style="background:linear-gradient(135deg,#e02428,#3b82f6)"></span><span>Randomize</span><span class="theme-item-idx">?</span>`;
+  randBtn.addEventListener("click", () => {
+    switcher.classList.remove("open");
+    const curIdx = THEMES.findIndex(t => t.slug === activeTheme);
+    let nextIdx = Math.floor(Math.random() * THEMES.length);
+    if (THEMES.length > 1 && nextIdx === curIdx) {
+      nextIdx = (nextIdx + 1 + Math.floor(Math.random() * (THEMES.length - 1))) % THEMES.length;
+    }
+    applyTheme(THEMES[nextIdx].slug);
+  });
+  menuEl.appendChild(randBtn);
+
   THEMES.forEach((t, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "theme-item";
+    btn.dataset.slug = t.slug;
     btn.setAttribute("role", "option");
     btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx">${i + 1}</span>`;
     btn.addEventListener("click", () => {

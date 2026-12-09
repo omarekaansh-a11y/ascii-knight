@@ -1,4 +1,4 @@
-use crate::common::{clamp01, fbm, hash, mix, noise, smooth, PaletteLut, H, N, W};
+use crate::common::{clamp01, fbm, hash, mix, noise, smooth, PaletteLut, H, INV_S, N, SCALE, W};
 
 const PALETTE: [[u8; 3]; 43] = [
     [0x0b, 0x13, 0x22], [0x10, 0x1b, 0x30], [0x16, 0x24, 0x3f], [0x1e, 0x30, 0x50], [0x2a, 0x3f, 0x63],
@@ -12,7 +12,7 @@ const PALETTE: [[u8; 3]; 43] = [
     [0xee, 0xf3, 0xff],
 ];
 
-const WL: usize = 62;
+const WL: usize = 93;
 const AIR: u8 = 0;
 const NEAR: u8 = 1;
 const FAR: u8 = 2;
@@ -27,7 +27,7 @@ const CAB: [usize; 2] = [142, 161];
 const PANES: [[usize; 2]; 2] = [[145, 148], [156, 159]];
 const DOOR_X: [usize; 2] = [150, 152];
 const LAMPS: [(f32, f32); 2] = [(147.0, 1.0), (158.0, 0.8)];
-const RAYS: usize = 4 * W;
+const RAYS: usize = 800;
 
 fn range(x: f32, peaks: &[(f32, f32, f32)], seed: f32, rough: f32) -> (f32, f32) {
     let mut m = -99.0f32;
@@ -43,12 +43,12 @@ fn range(x: f32, peaks: &[(f32, f32, f32)], seed: f32, rough: f32) -> (f32, f32)
     (m + j * (m.max(0.0) / 6.0).min(1.0), px)
 }
 
-#[inline]
+#[inline(always)]
 fn shore_top(x: f32) -> f32 {
-    WL as f32 - 2.2 * smooth(134.0, 140.0, x) * smooth(178.0, 168.0, x) - 0.6 * noise(x * 0.3, 2.0)
+    62.0 - 2.2 * smooth(134.0, 140.0, x) * smooth(178.0, 168.0, x) - 0.6 * noise(x * 0.3, 2.0)
 }
 
-#[inline]
+#[inline(always)]
 fn ray_sample(arr: &[f32], u: f32) -> f32 {
     let s = u * 4.0;
     let i_raw = s.floor();
@@ -100,41 +100,41 @@ impl AuroraFjord {
         let mut far_top = [0.0f32; W];
         let mut peak_x = [0.0f32; W];
         for x in 0..W {
-            let xf = x as f32 + 0.5;
-            let (hl, pl) = range(xf, &left, 3.1, 4.0);
-            let (hr, pr) = range(xf, &right, 7.7, 4.0);
-            let (hd, _) = range(xf, &distant, 11.3, 2.2);
-            near_top[x] = WL as f32 - hl.max(hr).max(0.0);
+            let lx = (x as f32 + 0.5) * INV_S;
+            let (hl, pl) = range(lx, &left, 3.1, 4.0);
+            let (hr, pr) = range(lx, &right, 7.7, 4.0);
+            let (hd, _) = range(lx, &distant, 11.3, 2.2);
+            near_top[x] = 62.0 - hl.max(hr).max(0.0);
             peak_x[x] = if hl > hr { pl } else { pr };
-            far_top[x] = WL as f32 - hd.max(0.0);
+            far_top[x] = 62.0 - hd.max(0.0);
         }
 
-        let cab_base = WL as f32 - 2.2;
+        let cab_base = 62.0 - 2.2;
         for r in 0..WL {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xf = x as f32;
+                let lx = (x as f32 + 0.5) * INV_S;
                 if y >= near_top[x] {
                     mat[k] = NEAR;
                     let px = peak_x[x];
-                    let side = xf + 0.5 - px;
+                    let side = lx - px;
                     let depth = y - near_top[x];
-                    let height = WL as f32 - near_top[x];
+                    let height = 62.0 - near_top[x];
                     let ridge = px + (depth + 1.0) * 0.6 * (noise(y * 0.1, px) - 0.5);
                     let inward = if px < 100.0 { 1.0 } else { -1.0 };
-                    let face = smooth(-4.0, 4.0, (xf + 0.5 - ridge) * inward);
-                    let u = xf + depth * 0.45 * if side > 0.0 { 1.0 } else if side < 0.0 { -1.0 } else { 1.0 };
+                    let face = smooth(-4.0, 4.0, (lx - ridge) * inward);
+                    let u = lx - 0.5 + depth * 0.45 * if side > 0.0 { 1.0 } else if side < 0.0 { -1.0 } else { 1.0 };
                     let rib = |v: f32| fbm(v * 0.13, px * 0.37, 3);
                     let grad = (rib(u + 1.0) - rib(u - 1.0)) * 7.0 * inward;
                     let reach = 3.0 + height * (0.62 + 0.42 * rib(u + 40.0));
                     let streak = smooth(0.56, 0.64, fbm(u * 0.32, y * 0.035 + px, 3)) * smooth(1.0, 5.0, depth);
-                    let cx = xf + 0.5 - 152.0;
-                    let wood = WL as f32 - 18.5 + 9.0 * (cx / 19.0) * (cx / 19.0) + 1.5 * (noise(xf * 0.7, 9.0) - 0.5)
+                    let cx = lx - 152.0;
+                    let wood = 62.0 - 18.5 + 9.0 * (cx / 19.0) * (cx / 19.0) + 1.5 * (noise(lx * 0.7, 9.0) - 0.5)
                         - 2.6 * hash(x as i32, 77) * if (x & 1) != 0 { 1.0 } else { 0.3 };
-                    let snow = smooth(reach + 1.6, reach - 1.6, depth) * (1.0 - smooth(WL as f32 - 3.0, WL as f32 - 0.5, y)) * (1.0 - 0.5 * streak);
+                    let snow = smooth(reach + 1.6, reach - 1.6, depth) * (1.0 - smooth(59.0, 61.5, y)) * (1.0 - 0.5 * streak);
                     let lit = clamp01(0.35 + 0.55 * face + grad * 0.5);
-                    let rv = 0.75 + 0.5 * fbm(xf * 0.4, y * 0.4, 2);
+                    let rv = 0.75 + 0.5 * fbm(lx * 0.4, y * 0.4, 2);
                     let rr = (0.05 + 0.03 * lit) * rv;
                     let rg = (0.065 + 0.035 * lit) * rv;
                     let rb = (0.11 + 0.05 * lit) * rv;
@@ -156,16 +156,16 @@ impl AuroraFjord {
                 } else if y >= far_top[x] {
                     mat[k] = FAR;
                     let depth = y - far_top[x];
-                    let snow = smooth(0.5, 0.62, fbm(xf * 0.18, y * 0.25, 3) * 0.6 + (1.0 - depth / 7.0) * 0.55);
-                    let lit = 0.5 + 0.3 * (noise(xf * 0.25, y * 0.1) - 0.5);
+                    let snow = smooth(0.5, 0.62, fbm(lx * 0.18, y * 0.25, 3) * 0.6 + (1.0 - depth / 7.0) * 0.55);
+                    let lit = 0.5 + 0.3 * (noise(lx * 0.25, y * 0.1) - 0.5);
                     sr[k] = mix(0.075, 0.22 * lit + 0.12, snow);
                     sg[k] = mix(0.1, 0.27 * lit + 0.15, snow);
                     sb[k] = mix(0.17, 0.36 * lit + 0.24, snow);
                     rec[k] = 0.2 + 0.3 * snow;
                 }
-                if x > 132 && x < 180 && y >= shore_top(xf) {
+                if lx > 132.0 && lx < 180.0 && y >= shore_top(lx) {
                     mat[k] = SHORE;
-                    let f = 0.6 + 0.3 * fbm(xf * 0.3, y * 0.5, 2);
+                    let f = 0.6 + 0.3 * fbm(lx * 0.3, y * 0.5, 2);
                     sr[k] = 0.26 * f;
                     sg[k] = 0.3 * f;
                     sb[k] = 0.42 * f;
@@ -176,20 +176,20 @@ impl AuroraFjord {
         }
 
         let spruce = |mat: &mut [u8], sr: &mut [f32], sg: &mut [f32], sb: &mut [f32], rec: &mut [f32], rim: &mut [f32], tx: f32, th: f32, tw: f32, tb: f32, check_solid: bool, check_cabin: bool| {
-            let r0 = ((tb - th).floor() as isize).max(0) as usize;
+            let r0 = (((tb - th) * SCALE).floor() as isize).max(0) as usize;
             for r in r0..WL {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let dy = y - (tb - th);
                 if dy < 0.0 || y >= tb + 0.5 {
                     continue;
                 }
                 let tier = (dy + th * 0.3) / 1.8;
                 let w = (dy / th) * tw * (0.7 + 0.45 * (tier - tier.floor())) + 0.35;
-                let x0 = ((tx - tw - 1.0).floor() as isize).max(0) as usize;
-                let x1 = ((tx + tw + 1.0).ceil() as isize).min((W - 1) as isize) as usize;
+                let x0 = (((tx - tw - 1.0) * SCALE).floor() as isize).max(0) as usize;
+                let x1 = (((tx + tw + 1.0) * SCALE).ceil() as isize).min((W - 1) as isize) as usize;
                 for x in x0..=x1 {
                     let k = r * W + x;
-                    let ex = x as f32 + 0.5 - tx;
+                    let ex = (x as f32 + 0.5) * INV_S - tx;
                     let m = mat[k];
                     let blocked = if check_solid {
                         m == WALL || m == ROOF || m == PANE || m == DOOR || m == SHORE
@@ -215,7 +215,7 @@ impl AuroraFjord {
         };
 
         let mut x = -1.0f32;
-        while x < (W + 2) as f32 {
+        while x < 202.0 {
             let h = hash((x * 7.0).floor() as i32, 21);
             let open = smooth(96.0, 80.0, x) + smooth(122.0, 136.0, x);
             let on_shelf = x > 132.0 && x < 180.0;
@@ -231,7 +231,7 @@ impl AuroraFjord {
                         x + hash(x.floor() as i32, 2),
                         th,
                         1.0 + hash(x.floor() as i32, 4) * 0.6,
-                        if on_shelf { shore_top(x) - 0.4 } else { WL as f32 + 0.3 },
+                        if on_shelf { shore_top(x) - 0.4 } else { 62.3 },
                         on_shelf,
                         false,
                     );
@@ -244,25 +244,28 @@ impl AuroraFjord {
         let roof_top = eave - 8.0;
         let chim = CAB[1] - 5;
         let chim_top = eave - 8.5;
+        let cab_x0 = ((CAB[0] as f32 - 3.0) * SCALE).floor() as usize;
+        let cab_x1 = ((CAB[1] as f32 + 4.0) * SCALE).ceil() as usize;
         for r in 0..WL {
-            for x in (CAB[0] - 3)..=(CAB[1] + 3) {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in cab_x0..=cab_x1 {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
+                let lx = (x as f32 + 0.5) * INV_S;
                 let cx = (CAB[0] + CAB[1] + 1) as f32 / 2.0;
-                if x >= CAB[0] && x <= CAB[1] && y >= eave && y < cab_base + 0.5 {
+                if lx >= CAB[0] as f32 && lx <= CAB[1] as f32 + 1.0 && y >= eave && y < cab_base + 0.5 {
                     mat[k] = WALL;
-                    let boards = if (r & 1) != 0 { 0.82 } else { 1.0 };
-                    let s = (0.5 + 0.5 * ((CAB[1] - x) as f32 / (CAB[1] - CAB[0]) as f32)) * boards;
+                    let boards = if (y.floor() as i32 & 1) != 0 { 0.82 } else { 1.0 };
+                    let s = (0.5 + 0.5 * ((CAB[1] as f32 + 0.5 - lx) / (CAB[1] - CAB[0]) as f32)) * boards;
                     sr[k] = 0.7 * s;
                     sg[k] = 0.14 * s;
                     sb[k] = 0.11 * s;
                     rim[k] = 0.0;
                     for &[a, b] in &PANES {
-                        if x >= a && x <= b && y >= eave + 1.5 && y < cab_base - 2.0 {
+                        if lx >= a as f32 && lx <= (b + 1) as f32 && y >= eave + 1.5 && y < cab_base - 2.0 {
                             mat[k] = PANE;
                         }
                     }
-                    if x >= DOOR_X[0] && x <= DOOR_X[1] && y >= eave + 1.5 {
+                    if lx >= DOOR_X[0] as f32 && lx <= (DOOR_X[1] + 1) as f32 && y >= eave + 1.5 {
                         mat[k] = DOOR;
                         sr[k] = 0.16;
                         sg[k] = 0.06;
@@ -270,10 +273,10 @@ impl AuroraFjord {
                     }
                 }
                 let half = 12.5 - (eave - y) * 1.45;
-                if y >= roof_top && y < eave && (x as f32 + 0.5 - cx).abs() <= half {
+                if y >= roof_top && y < eave && (lx - cx).abs() <= half {
                     mat[k] = ROOF;
                     let snowy = y < eave - 1.0;
-                    let s = 0.78 + 0.22 * ((cx - x as f32 - 0.5) / 12.0);
+                    let s = 0.78 + 0.22 * ((cx - lx) / 12.0);
                     if snowy {
                         sr[k] = 0.78 * s;
                         sg[k] = 0.84 * s;
@@ -286,9 +289,9 @@ impl AuroraFjord {
                     rec[k] = if snowy { 0.5 } else { 0.0 };
                     rim[k] = 0.0;
                 }
-                if x >= chim && x <= chim + 1 && y >= chim_top && y < eave - 4.0 {
+                if lx >= chim as f32 && lx <= (chim + 2) as f32 && y >= chim_top && y < eave - 4.0 {
                     mat[k] = WALL;
-                    let s = if x == chim { 1.0 } else { 0.55 };
+                    let s = if lx < (chim + 1) as f32 { 1.0 } else { 0.55 };
                     sr[k] = 0.2 * s;
                     sg[k] = 0.21 * s;
                     sb[k] = 0.27 * s;
@@ -303,6 +306,7 @@ impl AuroraFjord {
 
         let mut lamp_land = vec![0.0f32; WL * W];
         for r in 0..WL {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 let m = mat[k];
@@ -310,9 +314,10 @@ impl AuroraFjord {
                     continue;
                 }
                 let mut g = 0.0;
+                let px = (x as f32 + 0.5) * INV_S;
                 for &(lx, s) in &LAMPS {
-                    let wx = x as f32 + 0.5 - lx;
-                    let wy = r as f32 + 0.5 - (cab_base - 2.5);
+                    let wx = px - lx;
+                    let wy = y - (cab_base - 2.5);
                     let d = (wx * wx * 0.6 + wy * wy * 2.2).sqrt();
                     g += s * (-d / 5.5).exp() * 0.6;
                 }
@@ -329,7 +334,11 @@ impl AuroraFjord {
 
         let mut haze = vec![0.0f32; WL * W];
         for k in 0..(WL * W) {
-            haze[k] = fbm((k % W) as f32 * 0.04, (k / W) as f32 * 0.07, 3);
+            haze[k] = fbm(
+                ((k % W) as f32 + 0.5) * INV_S * 0.04,
+                ((k / W) as f32 + 0.5) * INV_S * 0.07,
+                3,
+            );
         }
         let mut star = vec![0.0f32; WL * W];
         for k in 0..(WL * W) {
@@ -372,19 +381,19 @@ impl AuroraFjord {
 
     pub fn render(&mut self, t: f32, cells: &mut [u8]) {
         for x in 0..W {
-            let xf = x as f32;
-            let u = xf / W as f32;
+            let lx = (x as f32 + 0.5) * INV_S;
+            let u = lx / 200.0;
             self.base_a[x] = 5.0
                 + 40.0 * ((u / 0.6).min(1.0) * core::f32::consts::FRAC_PI_2).sin().powf(1.5)
                 - 13.0 * smooth(0.6, 0.95, u)
-                + 2.6 * (xf * 0.07 - t * 0.55).sin()
-                + 1.4 * (xf * 0.17 + t * 0.9 + 1.3).sin()
-                + 2.2 * (xf * 0.22 + t * 1.2).sin()
-                + 4.0 * (fbm(xf * 0.015 + t * 0.03, 4.2, 2) - 0.5);
-            self.tall_a[x] = 11.0 + 8.0 * fbm(xf * 0.03 - t * 0.05, 1.7, 2);
-            self.env_a[x] = smooth(0.0, 0.2, u) * smooth(0.98, 0.72, u) * (0.4 + 0.8 * fbm(xf * 0.022 - t * 0.07, 8.8, 3));
-            self.base_b[x] = 14.0 + 4.0 * (xf * 0.035 + t * 0.3 + 2.0).sin() + 1.6 * (xf * 0.11 - t * 0.7).sin();
-            self.env_b[x] = smooth(0.45, 0.7, u) * smooth(1.05, 0.85, u) * (0.25 + 0.5 * fbm(xf * 0.03 + t * 0.05, 3.3, 2));
+                + 2.6 * (lx * 0.07 - t * 0.55).sin()
+                + 1.4 * (lx * 0.17 + t * 0.9 + 1.3).sin()
+                + 2.2 * (lx * 0.22 + t * 1.2).sin()
+                + 4.0 * (fbm(lx * 0.015 + t * 0.03, 4.2, 2) - 0.5);
+            self.tall_a[x] = 11.0 + 8.0 * fbm(lx * 0.03 - t * 0.05, 1.7, 2);
+            self.env_a[x] = smooth(0.0, 0.2, u) * smooth(0.98, 0.72, u) * (0.4 + 0.8 * fbm(lx * 0.022 - t * 0.07, 8.8, 3));
+            self.base_b[x] = 14.0 + 4.0 * (lx * 0.035 + t * 0.3 + 2.0).sin() + 1.6 * (lx * 0.11 - t * 0.7).sin();
+            self.env_b[x] = smooth(0.45, 0.7, u) * smooth(1.05, 0.85, u) * (0.25 + 0.5 * fbm(lx * 0.03 + t * 0.05, 3.3, 2));
         }
         for i in 0..=(RAYS + 1) {
             let u = i as f32 / 4.0;
@@ -393,7 +402,7 @@ impl AuroraFjord {
         }
         for x in 0..W {
             let mut s = 0.0;
-            for d in (-24..=24).step_by(6) {
+            for d in (-36..=36).step_by(9) {
                 let xx = (x as isize + d).clamp(0, (W - 1) as isize) as usize;
                 s += self.env_a[xx] + 0.4 * self.env_b[xx];
             }
@@ -402,10 +411,11 @@ impl AuroraFjord {
         let flick = 0.92 + 0.05 * (t * 2.3).sin() + 0.03 * (t * 7.1).sin();
 
         for r in 0..WL {
-            let y = r as f32 + 0.5;
-            let v = y / WL as f32;
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = y / 62.0;
             for x in 0..W {
                 let k = r * W + x;
+                let lx = (x as f32 + 0.5) * INV_S;
                 let m = self.mat[k];
                 let (mut cr, mut cg, mut cb);
                 if m == AIR {
@@ -418,7 +428,7 @@ impl AuroraFjord {
                     if d > -4.0 && d < 46.0 {
                         let bend = (self.base_a[(x + 1).min(W - 1)] - self.base_a[x.saturating_sub(1)]).abs();
                         let hc = self.tall_a[x];
-                        let lean = ray_sample(&self.rays_a, x as f32 + d * 0.22);
+                        let lean = ray_sample(&self.rays_a, lx + d * 0.22);
                         let prof = if d < 0.0 {
                             (-d * d * 0.9).exp()
                         } else {
@@ -445,7 +455,7 @@ impl AuroraFjord {
                         } else {
                             (1.0 - (-(db + 0.4)).exp()) * (-db / 9.0).exp()
                         };
-                        let b = prof * ray_sample(&self.rays_b, x as f32 + db * 0.18) * self.env_b[x] * 0.85 * smooth(0.0, 8.0, y);
+                        let b = prof * ray_sample(&self.rays_b, lx + db * 0.18) * self.env_b[x] * 0.85 * smooth(0.0, 8.0, y);
                         let up = clamp01(db / 12.0);
                         cr += b * (0.1 + 0.4 * up);
                         cg += b * (0.75 - 0.5 * up);
@@ -457,14 +467,14 @@ impl AuroraFjord {
                     cr += gl * 0.12;
                     cg += gl * 0.62;
                     cb += gl * 0.52;
-                    let ag = (-(WL as f32 - y) / 10.0).exp() * (0.1 + 0.16 * self.light_x[x]);
+                    let ag = (-(62.0 - y) / 10.0).exp() * (0.1 + 0.16 * self.light_x[x]);
                     cg += ag * 0.7;
                     cb += ag * 0.75;
                     cr += ag * 0.2;
                     let st = self.star[k];
                     if st > 0.0 {
                         let tw = 0.7 + 0.3 * (t * (1.3 + 3.0 * hash(x as i32, r as i32)) + 6.28 * hash(r as i32, x as i32)).sin();
-                        let s = st * tw * clamp01(1.0 - a * 1.6) * smooth(WL as f32 - 2.0, 30.0, y);
+                        let s = st * tw * clamp01(1.0 - a * 1.6) * smooth(60.0, 30.0, y);
                         cr = cr.max(s * 0.9);
                         cg = cg.max(s * 0.94);
                         cb = cb.max(s);
@@ -485,11 +495,11 @@ impl AuroraFjord {
                         cb += q * 0.7;
                     }
                     if m == PANE {
-                        let f = flick + 0.04 * (t * 5.3 + x as f32).sin();
+                        let f = flick + 0.04 * (t * 5.3 + lx).sin();
                         cr = f;
                         cg = 0.76 * f;
                         cb = 0.38 * f;
-                    } else if m == DOOR && x == DOOR_X[1] && (r as f32) > self.eave + 1.0 {
+                    } else if m == DOOR && lx >= DOOR_X[1] as f32 && y > self.eave + 1.0 {
                         cr = 0.55 * flick;
                         cg = 0.36 * flick;
                         cb = 0.14 * flick;
@@ -508,10 +518,10 @@ impl AuroraFjord {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
-            let dw = y - WL as f32;
-            let deep = if r >= WL { mix(1.0, 0.45, dw / (H - WL) as f32) } else { 1.0 };
-            let ry = (WL as isize - 1 - (r as isize - WL as isize) - (0.4 * (r as f32 * 0.9 + t * 0.6).sin()).round() as isize).max(0) as usize;
+            let y = (r as f32 + 0.5) * INV_S;
+            let dw = y - 62.0;
+            let deep = if r >= WL { mix(1.0, 0.45, dw / 38.0) } else { 1.0 };
+            let ry = (WL as isize - 1 - (r as isize - WL as isize) - (0.4 * SCALE * (y * 0.9 + t * 0.6).sin()).round() as isize).max(0) as usize;
             let r0 = ry.min(WL - 1) * W;
             let r1 = ry.saturating_sub(1).min(WL - 1) * W;
             let r2 = ry.saturating_sub(2).min(WL - 1) * W;
@@ -526,9 +536,9 @@ impl AuroraFjord {
                     floor = if m == AIR { 0.1 } else if m == NEAR { 0.05 } else if m == TREE { 0.04 } else { 0.06 };
                     fade = 1.0;
                 } else {
-                    let xf = x as f32;
-                    let wave = noise(xf * 0.04 + t * 0.05, r as f32 * 0.55 - t * 0.35);
-                    let sx = xf + (0.5 + dw * 0.12) * (r as f32 * 1.3 + t * 1.6 + wave * 4.0).sin();
+                    let lx = (x as f32 + 0.5) * INV_S;
+                    let wave = noise(lx * 0.04 + t * 0.05, y * 0.55 - t * 0.35);
+                    let sx = (lx + (0.5 + dw * 0.12) * (y * 1.3 + t * 1.6 + wave * 4.0).sin()) * SCALE - 0.5;
                     let ix_raw = sx.floor();
                     let fx = sx - ix_raw;
                     let ix = (ix_raw as isize).clamp(0, (W - 2) as isize) as usize;
@@ -565,16 +575,16 @@ impl AuroraFjord {
                         cb += 0.065;
                     }
                     if r == WL {
-                        let e = 0.3 * (0.3 + 0.7 * smooth(0.25, 0.75, noise(xf * 0.3, t * 0.4)));
+                        let e = 0.3 * (0.3 + 0.7 * smooth(0.25, 0.75, noise(lx * 0.3, t * 0.4)));
                         cr += e * 0.6;
                         cg += e * 0.85;
                         cb += e;
                     }
-                    if dw < 14.0 && x > 138 && x < 166 {
-                        let rip = noise(xf * 0.5 - t * 0.2, r as f32 * 1.4 - t * 1.5);
-                        for &(lx, s) in &LAMPS {
+                    if dw < 14.0 && lx > 138.0 && lx < 166.0 {
+                        let rip = noise(lx * 0.5 - t * 0.2, y * 1.4 - t * 1.5);
+                        for &(llx, s) in &LAMPS {
                             let lw = 1.0 + dw * 0.1;
-                            let q = (xf + 0.5 - lx) / lw;
+                            let q = (lx - llx) / lw;
                             let g = (-q * q).exp() * (-dw / 8.0).exp() * smooth(0.3, 0.65, rip) * s * 1.6 * flick;
                             cr += g;
                             cg += g * 0.68;
@@ -582,7 +592,7 @@ impl AuroraFjord {
                         }
                     }
                     floor = if sky { 0.07 * deep } else { 0.03 };
-                    fade = smooth((H + 3) as f32, (H - 12) as f32, y);
+                    fade = smooth(103.0, 88.0, y);
                 }
                 let peak = cr.max(cg).max(cb).max(1e-4);
                 let level = clamp01(floor + (1.0 - floor) * peak.powf(0.85) * 0.95) * fade;

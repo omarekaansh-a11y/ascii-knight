@@ -1,8 +1,9 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, PI, TAU, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, PI,
+    SCALE, TAU, W,
 };
 
-const HZ: usize = 70;
+const HZ: usize = 105;
 const HZ_F: f32 = 70.0;
 const F: f32 = 110.0;
 const FG: f32 = 60.0;
@@ -12,8 +13,8 @@ const SC_Y: f32 = 33.0;
 const SR: f32 = 25.0;
 const INC: f32 = 0.34;
 const ROLL: f32 = 0.14;
-const SUN_X: usize = 173;
-const SUN_Y: usize = 55;
+const SUN_X: f32 = 173.0;
+const SUN_Y: f32 = 55.0;
 const MOON_R: f32 = 2.85;
 const MOON_T: f32 = 140.0;
 
@@ -50,13 +51,13 @@ const PLUMES: [(f32, usize, usize, f32, f32); 4] = [
 
 const STRIPES: [f32; 3] = [25.0, 46.0, 92.0];
 
-#[inline]
+#[inline(always)]
 fn norm3(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-#[inline]
+#[inline(always)]
 fn ring_at(r: f32) -> (f32, f32, f32, f32) {
     let fine = 0.88 + 0.24 * fbm(r * 90.0, 3.3, 2);
     if r > 1.24 && r < 1.53 {
@@ -204,7 +205,7 @@ impl SaturnRise {
         let e2 = [-nr[2] * e1[1], nr[2] * e1[0], nr[0] * e1[1] - nr[1] * e1[0]];
         let ls = norm3([0.6, 0.28, 0.72]);
         let lg = norm3([0.78, 0.42, 0.3]);
-        let lv = norm3([(SUN_X as f32 - 100.0) / F, (HZ_F - SUN_Y as f32) / F, 1.0]);
+        let lv = norm3([(SUN_X - 100.0) / F, (HZ_F - SUN_Y) / F, 1.0]);
 
         let mut sr = vec![0.0f32; N];
         let mut sg = vec![0.0f32; N];
@@ -215,9 +216,10 @@ impl SaturnRise {
 
         let mut crest = vec![0.0f32; W + 2];
         for x in -1..=(W as i32) {
-            let m = 1.0 - (2.0 * fbm(x as f32 * 0.035 + 4.0, 1.5, 3) - 1.0).abs();
-            let d1 = (x as f32 - 38.0) / 30.0;
-            let d2 = (x as f32 - 190.0) / 14.0;
+            let px = (x as f32 + 0.5) * INV_S;
+            let m = 1.0 - (2.0 * fbm(px * 0.035 + 4.0, 1.5, 3) - 1.0).abs();
+            let d1 = (px - 38.0) / 30.0;
+            let d2 = (px - 190.0) / 14.0;
             crest[(x + 1) as usize] = HZ_F
                 - 0.5
                 - (1.2 + 4.5 * m * m + 6.0 * (-d1 * d1).exp() + 3.0 * (-d2 * d2).exp() + 0.8 * hash(x, 7));
@@ -228,7 +230,7 @@ impl SaturnRise {
         let mut gz = vec![0.0f32; N];
         let mut gy = vec![0.0f32; N];
         for c in 0..W {
-            let dir = (c as f32 + 0.5 - 100.0) / FG;
+            let dir = ((c as f32 + 0.5) * INV_S - 100.0) / FG;
             let mut top_r = H;
             let mut z = 10.0f32;
             let mut prev_f = 1e9f32;
@@ -236,7 +238,7 @@ impl SaturnRise {
             let mut prev_y = 0.0f32;
             while z < 3000.0 && top_r > 0 {
                 let hy = ice(dir * z, z);
-                let yf = HZ_F + (FG * (CAM - hy)) / z;
+                let yf = (HZ_F + (FG * (CAM - hy)) / z) * SCALE;
                 let r0 = ((yf - 0.5).ceil() as i32).max(0) as usize;
                 for r in r0..top_r {
                     let a = if prev_f > yf + 1e-6 {
@@ -261,15 +263,16 @@ impl SaturnRise {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px_cell = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let mut cr = 0.0f32;
                 let mut cg = 0.0f32;
                 let mut cb = 0.0f32;
                 let mut floor = 0.0f32;
                 let mut cap = 1.0f32;
-                let ds = (x as f32 + 0.5 - SUN_X as f32).hypot(y - SUN_Y as f32);
+                let ds = (px_cell - SUN_X).hypot(y - SUN_Y);
 
                 if gnd[k] != 0 {
                     solid[k] = 1;
@@ -329,7 +332,7 @@ impl SaturnRise {
                     cg += 1.15 * glint;
                     cb += 1.05 * glint;
                     let far = smooth(35.0, 260.0, iz) * 0.8;
-                    let toward = (-((x as f32 - SUN_X as f32).abs() / 28.0)).exp() * smooth(150.0, 600.0, iz);
+                    let toward = (-((px_cell - SUN_X).abs() / 28.0)).exp() * smooth(150.0, 600.0, iz);
                     cr = mix(cr, 0.22 + 0.6 * toward, far);
                     cg = mix(cg, 0.3 + 0.55 * toward, far);
                     cb = mix(cb, 0.48 + 0.4 * toward, far);
@@ -337,10 +340,10 @@ impl SaturnRise {
                     cap = 0.5 + 0.6 * clamp01(cr.max(cg).max(cb));
                 } else if y >= crest[x + 1] {
                     solid[k] = 1;
-                    let slope = crest[x + 2] - crest[x];
+                    let slope = (crest[x + 2] - crest[x]) * SCALE;
                     let face = clamp01(slope * 0.5) * 0.4;
                     let below = y - crest[x + 1];
-                    let rim = (-below / 0.9).exp() * (0.25 + 0.9 * (-(x as f32 - SUN_X as f32).abs() / 30.0).exp());
+                    let rim = (-below / 0.9).exp() * (0.25 + 0.9 * (-(px_cell - SUN_X).abs() / 30.0).exp());
                     let streak = 0.75 + 0.5 * hash(x as i32, 3);
                     let b = (0.12 + face) * streak;
                     cr = 0.1 * b + rim * 1.0 + 0.3 * (-ds / 7.0).exp();
@@ -349,8 +352,8 @@ impl SaturnRise {
                     floor = 0.03;
                     cap = 0.22 + 0.85 * clamp01(cr.max(cg).max(cb));
                 } else {
-                    let bd = (r as f32 - (90.0 - x as f32 * 0.45)) / 12.0;
-                    let band = (-bd * bd).exp() * smooth(0.4, 0.7, fbm(x as f32 * 0.05, r as f32 * 0.08, 3));
+                    let bd = (y - (90.0 - px_cell * 0.45)) / 12.0;
+                    let band = (-bd * bd).exp() * smooth(0.4, 0.7, fbm(px_cell * 0.05, y * 0.08, 3));
                     let hs = hash(x as i32 * 3 + 1, r as i32 * 7 + 2);
                     if hs > 0.992 - 0.04 * band {
                         let m = hash(x as i32 + 17, r as i32 + 29).powi(3);
@@ -455,8 +458,8 @@ impl SaturnRise {
                 let mut ab = 0.0f32;
                 let mut pcov = 0.0f32;
                 for &(ox, oy) in &sub {
-                    let px = (x as f32 + ox - SC_X) / SR;
-                    let py = -(r as f32 + oy - SC_Y) / SR;
+                    let px = ((x as f32 + ox) * INV_S - SC_X) / SR;
+                    let py = -((r as f32 + oy) * INV_S - SC_Y) / SR;
                     let q2 = px * px + py * py;
                     let zs = if q2 < 1.0 { (1.0 - q2).sqrt() } else { -9.0 };
                     if q2 < 1.0 {
@@ -480,8 +483,8 @@ impl SaturnRise {
                     ag += a * cg * b * 0.25;
                     ab += a * cb * b * 0.25;
                 }
-                let px = (x as f32 + 0.5 - SC_X) / SR;
-                let py = -(r as f32 + 0.5 - SC_Y) / SR;
+                let px = ((x as f32 + 0.5) * INV_S - SC_X) / SR;
+                let py = -((r as f32 + 0.5) * INV_S - SC_Y) / SR;
                 let q2 = px * px + py * py;
                 if pcov > 0.0 {
                     let q_sqrt = q2.sqrt();
@@ -560,10 +563,10 @@ impl SaturnRise {
             let sa = a.sin() * MOON_R;
             let ox = ca * e1[0] + sa * e2[0];
             let oy = ca * e1[1] + sa * e2[1];
-            let cx = (SC_X + ox * SR).round() as i32;
-            let cy = (SC_Y - oy * SR).round() as i32;
-            for dy in -3..=3 {
-                for dx in -3..=3 {
+            let cx = ((SC_X + ox * SR) * SCALE).round() as i32;
+            let cy = ((SC_Y - oy * SR) * SCALE).round() as i32;
+            for dy in -5..=5 {
+                for dx in -5..=5 {
                     let x = cx + dx;
                     let r = cy + dy;
                     if x >= 0 && x < W as i32 && r >= 0 && r < H as i32 {
@@ -573,27 +576,37 @@ impl SaturnRise {
             }
         }
         for &(bx, by, ph, sp, _) in &PLUMES {
-            let r0 = (by as i32 - ph as i32 - 8).max(0) as usize;
-            for r in r0..=by {
-                let hw = ((0.7 + (by - r) as f32 * sp * 1.4) * 2.2).ceil() + 3.0;
-                let x0 = (bx - hw).floor().max(0.0) as usize;
-                let x1 = ((bx + hw).ceil() as usize).min(W - 1);
+            let r0 = ((by as f32 - ph as f32 - 8.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = ((by as f32 * SCALE).ceil() as usize).min(H - 1);
+            for r in r0..=r1 {
+                let y = (r as f32 + 0.5) * INV_S;
+                let hw = ((0.7 + (by as f32 - y).max(0.0) * sp * 1.4) * 2.2).ceil() + 3.0;
+                let x0 = ((bx - hw) * SCALE).floor().max(0.0) as usize;
+                let x1 = (((bx + hw) * SCALE).ceil() as usize).min(W - 1);
                 for x in x0..=x1 {
                     live[r * W + x] = 1;
                 }
             }
         }
-        for r in (SUN_Y - 14)..=(SUN_Y + 14) {
-            for x in (SUN_X.saturating_sub(26))..=(SUN_X + 26).min(W - 1) {
+        let sr0 = ((SUN_Y - 14.0) * SCALE).floor().max(0.0) as usize;
+        let sr1 = (((SUN_Y + 14.0) * SCALE).ceil() as usize).min(H - 1);
+        let sx0 = ((SUN_X - 26.0) * SCALE).floor().max(0.0) as usize;
+        let sx1 = (((SUN_X + 26.0) * SCALE).ceil() as usize).min(W - 1);
+        for r in sr0..=sr1 {
+            for x in sx0..=sx1 {
                 live[r * W + x] = 1;
             }
         }
         for &(bx, br, _, _) in &BRIGHT {
+            let px = (bx as f32 * SCALE + 0.5).floor() as i32;
+            let pr = (br as f32 * SCALE + 0.5).floor() as i32;
             for dy in -1i32..=1 {
                 for dx in -1i32..=1 {
-                    let r = (br as i32 + dy) as usize;
-                    let x = (bx as i32 + dx) as usize;
-                    live[r * W + x] = 1;
+                    let r = pr + dy;
+                    let x = px + dx;
+                    if x >= 0 && x < W as i32 && r >= 0 && r < H as i32 {
+                        live[r as usize * W + x as usize] = 1;
+                    }
                 }
             }
         }
@@ -680,15 +693,15 @@ impl SaturnRise {
         let msy = SC_Y - my * SR;
 
         let moon_at = |k: usize| -> f32 {
-            let x = (k % W) as f32;
-            let r = (k / W) as f32;
-            let d = (x + 0.5 - msx).hypot(r + 0.5 - msy);
+            let x = ((k % W) as f32 + 0.5) * INV_S;
+            let r = ((k / W) as f32 + 0.5) * INV_S;
+            let d = (x - msx).hypot(r - msy);
             smooth(1.9, 1.2, d)
         };
         let moon_lit = |k: usize| -> f32 {
-            let x = (k % W) as f32;
-            let r = (k / W) as f32;
-            0.35 + 0.65 * smooth(-0.4, 0.6, ((x + 0.5 - msx) * self.ls[0] - (r + 0.5 - msy) * self.ls[1]) / 1.4)
+            let x = ((k % W) as f32 + 0.5) * INV_S;
+            let r = ((k / W) as f32 + 0.5) * INV_S;
+            0.35 + 0.65 * smooth(-0.4, 0.6, ((x - msx) * self.ls[0] - (r - msy) * self.ls[1]) / 1.4)
         };
 
         let spin = t * 0.0025;
@@ -748,10 +761,10 @@ impl SaturnRise {
             }
         }
 
-        let mr0 = (msy - 2.0).floor().max(0.0) as usize;
-        let mr1 = ((msy + 2.0).ceil() as usize).min(HZ);
-        let mx0 = (msx - 2.0).floor().max(0.0) as usize;
-        let mx1 = ((msx + 2.0).ceil() as usize).min(W - 1);
+        let mr0 = ((msy - 2.0) * SCALE).floor().max(0.0) as usize;
+        let mr1 = (((msy + 2.0) * SCALE).ceil() as usize).min(HZ);
+        let mx0 = ((msx - 2.0) * SCALE).floor().max(0.0) as usize;
+        let mx1 = (((msx + 2.0) * SCALE).ceil() as usize).min(W - 1);
         for r in mr0..=mr1 {
             for x in mx0..=mx1 {
                 let k = r * W + x;
@@ -770,17 +783,22 @@ impl SaturnRise {
         }
 
         for (p, &(bx, by, ph, sp, pb)) in PLUMES.iter().enumerate() {
-            let fs = pb * (0.55 + 1.3 * (-(bx - SUN_X as f32).abs() / 25.0).exp());
-            let r0 = (by as i32 - ph as i32 - 8).max(0) as usize;
-            for r in r0..by {
-                let h = by as f32 - (r as f32 + 0.5);
+            let fs = pb * (0.55 + 1.3 * (-(bx - SUN_X).abs() / 25.0).exp());
+            let r0 = ((by as f32 - ph as f32 - 8.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = ((by as f32 * SCALE).ceil() as usize).min(H);
+            for r in r0..r1 {
+                let y = (r as f32 + 0.5) * INV_S;
+                if y >= by as f32 {
+                    continue;
+                }
+                let h = by as f32 - y;
                 let w = 0.7 + h * sp * 1.4;
                 let hw = (w * 2.2).ceil();
-                let x0 = (bx - hw).floor().max(0.0) as usize;
-                let x1 = ((bx + hw).ceil() as usize).min(W - 1);
+                let x0 = ((bx - hw) * SCALE).floor().max(0.0) as usize;
+                let x1 = (((bx + hw) * SCALE).ceil() as usize).min(W - 1);
                 for x in x0..=x1 {
                     let k = r * W + x;
-                    let dx = x as f32 + 0.5 - bx;
+                    let dx = (x as f32 + 0.5) * INV_S - bx;
                     let dxw = dx / w;
                     let fan = (-dxw * dxw).exp();
                     let rise = noise(dx * 0.22 + p as f32 * 9.0, (h - t * 1.3) * 0.11);
@@ -808,8 +826,8 @@ impl SaturnRise {
                 if gy >= by as f32 {
                     continue;
                 }
-                let x = gx.floor() as i32;
-                let r = gy.floor() as i32;
+                let x = (gx * SCALE).floor() as i32;
+                let r = (gy * SCALE).floor() as i32;
                 if x < 0 || x >= W as i32 || r < 0 {
                     continue;
                 }
@@ -826,11 +844,16 @@ impl SaturnRise {
         }
 
         let breathe = 1.0 + 0.12 * (t * 0.9).sin();
-        for r in (SUN_Y - 14)..=(SUN_Y + 14) {
-            for x in SUN_X.saturating_sub(26)..=(SUN_X + 26).min(W - 1) {
+        let sr0 = ((SUN_Y - 14.0) * SCALE).floor().max(0.0) as usize;
+        let sr1 = (((SUN_Y + 14.0) * SCALE).ceil() as usize).min(H - 1);
+        let sx0 = ((SUN_X - 26.0) * SCALE).floor().max(0.0) as usize;
+        let sx1 = (((SUN_X + 26.0) * SCALE).ceil() as usize).min(W - 1);
+        for r in sr0..=sr1 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in sx0..=sx1 {
                 let k = r * W + x;
-                let dx = x as f32 + 0.5 - SUN_X as f32;
-                let dy = r as f32 + 0.5 - SUN_Y as f32;
+                let dx = (x as f32 + 0.5) * INV_S - SUN_X;
+                let dy = y - SUN_Y;
                 let d = dx.hypot(dy);
                 let mut g = (-d / 2.0).exp() * 1.4 + (-d / 8.0).exp() * 0.2;
                 g += (-dy * dy * 2.0).exp() * (-dx.abs() / (8.0 * breathe)).exp() * 1.1;
@@ -850,8 +873,10 @@ impl SaturnRise {
             }
         }
 
-        for &(x, r, s, p) in &BRIGHT {
-            let v = s * (0.8 + 0.2 * ((t / p) * TAU + hash(x as i32, r as i32) * 6.28).sin());
+        for &(bx, br, s, p) in &BRIGHT {
+            let v = s * (0.8 + 0.2 * ((t / p) * TAU + hash(bx as i32, br as i32) * 6.28).sin());
+            let x = (bx as f32 * SCALE + 0.5).floor() as usize;
+            let r = (br as f32 * SCALE + 0.5).floor() as usize;
             let k = r * W + x;
             if self.pa[k] > 0.0 || self.ra[k] > 0.0 {
                 continue;

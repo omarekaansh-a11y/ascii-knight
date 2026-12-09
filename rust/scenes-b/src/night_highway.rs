@@ -1,8 +1,10 @@
 use crate::common::{
-    clamp01, fbm_py, hash, mix, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_py, hash, mix, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S, N, SCALE,
+    W,
 };
 
-const HY: usize = 50;
+const HY: f32 = 50.0;
+const HY_R: usize = 75;
 const VPX: f32 = 100.0;
 const F: f32 = 110.0;
 const T: f32 = 12.0;
@@ -53,15 +55,15 @@ fn span(u: f32, len: f32, period: f32) -> f32 {
 }
 
 fn far_top(x: f32) -> f32 {
-    let c = smooth(6.0, 60.0, (x + 0.5 - VPX).abs());
+    let c = smooth(6.0, 60.0, (x - VPX).abs());
     let ridge = 1.0 - (fbm_py(x * 0.04, 1.3, 5, 0.0) * 2.0 - 1.0).abs();
-    HY as f32 - 2.5 - (4.0 + 9.0 * c) * ridge * ridge - 2.0 * fbm_py(x * 0.3, 2.2, 2, 0.0)
+    HY - 2.5 - (4.0 + 9.0 * c) * ridge * ridge - 2.0 * fbm_py(x * 0.3, 2.2, 2, 0.0)
 }
 
 fn near_top(x: f32) -> f32 {
-    let c = smooth(26.0, 95.0, (x + 0.5 - VPX).abs());
+    let c = smooth(26.0, 95.0, (x - VPX).abs());
     let ridge = 1.0 - (fbm_py(x * 0.022, 7.1, 4, 0.0) * 2.0 - 1.0).abs();
-    HY as f32 + 0.5 - c * (6.0 + 15.0 * ridge)
+    HY + 0.5 - c * (6.0 + 15.0 * ridge)
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +112,7 @@ impl NightHighway {
         let lut = PaletteLut::new(&PALETTE);
         let mut warm = [0.0f32; W];
         for x in 0..W {
-            warm[x] = (-((x as f32 + 0.5 - VPX) / 62.0).powi(2)).exp();
+            warm[x] = (-(((x as f32 + 0.5) * INV_S - VPX) / 62.0).powi(2)).exp();
         }
 
         let mut sr = vec![0.0f32; N];
@@ -119,12 +121,12 @@ impl NightHighway {
         let mut sfloor = vec![0.0f32; N];
         let mut stars = Vec::new();
 
-        for r in 0..HY {
-            let y = r as f32 + 0.5;
-            let v = y / HY as f32;
+        for r in 0..HY_R {
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = y / HY;
             for x in 0..W {
                 let k = r * W + x;
-                let xf = x as f32;
+                let xf = (x as f32 + 0.5) * INV_S;
                 let wm = warm[x];
                 let ft = far_top(xf);
                 let above = (ft - y).max(0.0);
@@ -153,7 +155,7 @@ impl NightHighway {
                     open = c < 0.05;
                 }
 
-                let dmx = xf + 0.5 - MOON_X;
+                let dmx = xf - MOON_X;
                 let dmy = y - MOON_Y;
                 let dm = (dmx * dmx + dmy * dmy).sqrt();
                 let halo = (-dm / 7.0).exp() * 0.22 + (-dm / 22.0).exp() * 0.07;
@@ -176,7 +178,7 @@ impl NightHighway {
                     let depth = y - ft;
                     let tex = fbm_py(xf * 0.12, y * 0.25, 3, 0.0);
                     let rim = smooth(1.4, 0.0, depth) * wm;
-                    let haze = smooth(HY as f32 - 4.0, HY as f32, y) * (0.3 + 0.7 * wm);
+                    let haze = smooth(HY - 4.0, HY, y) * (0.3 + 0.7 * wm);
                     cr = 0.07 + 0.04 * tex + 0.7 * rim + 0.14 * haze;
                     cg = 0.04 + 0.02 * tex + 0.28 * rim + 0.06 * haze;
                     cb = 0.11 + 0.05 * tex + 0.22 * rim + 0.1 * haze;
@@ -209,11 +211,11 @@ impl NightHighway {
         let mut g_z = [0.0f32; H];
         let mut g_d = [0.0f32; H];
         let mut g_ez = [0.0f32; H];
-        for r in HY..H {
-            let d = r as f32 + 0.5 - HY as f32;
+        for r in HY_R..H {
+            let d = (r as f32 + 0.5) * INV_S - HY;
             g_d[r] = d;
             g_z[r] = F / d;
-            g_ez[r] = F / (d - 0.5).max(0.05) - F / (d + 0.5);
+            g_ez[r] = F / (d - 0.5 * INV_S).max(0.05) - F / (d + 0.5 * INV_S);
         }
 
         Self {
@@ -236,18 +238,18 @@ impl NightHighway {
     }
 
     fn draw_rect(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, r: f32, g: f32, b: f32, a: f32) {
-        let c0 = x0.floor().max(0.0) as i32;
-        let c1 = (x1.ceil() as i32 - 1).min(W as i32 - 1);
-        let r0 = y0.floor().max(0.0) as i32;
-        let r1 = (y1.ceil() as i32 - 1).min(H as i32 - 1);
+        let c0 = (x0 * SCALE).floor().max(0.0) as i32;
+        let c1 = ((x1 * SCALE).ceil() as i32 - 1).min(W as i32 - 1);
+        let r0 = (y0 * SCALE).floor().max(0.0) as i32;
+        let r1 = ((y1 * SCALE).ceil() as i32 - 1).min(H as i32 - 1);
         if c0 > c1 || r0 > r1 {
             return;
         }
         for row in r0..=r1 {
-            let cy = overlap(row as f32, row as f32 + 1.0, y0, y1);
+            let cy = overlap(row as f32 * INV_S, (row as f32 + 1.0) * INV_S, y0, y1) * SCALE;
             for col in c0..=c1 {
                 let k2 = (row as usize) * W + (col as usize);
-                let q = a * cy * overlap(col as f32, col as f32 + 1.0, x0, x1);
+                let q = a * cy * overlap(col as f32 * INV_S, (col as f32 + 1.0) * INV_S, x0, x1) * SCALE;
                 self.fr[k2] += (r - self.fr[k2]) * q;
                 self.fg[k2] += (g - self.fg[k2]) * q;
                 self.fb[k2] += (b - self.fb[k2]) * q;
@@ -268,8 +270,8 @@ impl NightHighway {
         self.draw_rect(
             u0,
             u1,
-            HY as f32 + (1.0 - hb) * d,
-            HY as f32 + (1.0 - ha) * d,
+            HY + (1.0 - hb) * d,
+            HY + (1.0 - ha) * d,
             r,
             g,
             b,
@@ -279,17 +281,17 @@ impl NightHighway {
 
     fn draw_glow(&mut self, cx: f32, cy: f32, core: f32, rad: f32, streak: f32, r: f32, g: f32, b: f32, s: f32) {
         let reach = rad * 4.0 + streak;
-        let c0 = (cx - reach).floor().max(0.0) as i32;
-        let c1 = (cx + reach).ceil().min((W - 1) as f32) as i32;
-        let r0 = (cy - rad * 4.0).floor().max(0.0) as i32;
-        let r1 = (cy + rad * 4.0).ceil().min((H - 1) as f32) as i32;
+        let c0 = ((cx - reach) * SCALE).floor().max(0.0) as i32;
+        let c1 = ((cx + reach) * SCALE).ceil().min((W - 1) as f32) as i32;
+        let r0 = ((cy - rad * 4.0) * SCALE).floor().max(0.0) as i32;
+        let r1 = ((cy + rad * 4.0) * SCALE).ceil().min((H - 1) as f32) as i32;
         if c0 > c1 || r0 > r1 {
             return;
         }
         for row in r0..=r1 {
-            let dy = row as f32 + 0.5 - cy;
+            let dy = (row as f32 + 0.5) * INV_S - cy;
             for col in c0..=c1 {
-                let dx = col as f32 + 0.5 - cx;
+                let dx = (col as f32 + 0.5) * INV_S - cx;
                 let dd = (dx * dx + dy * dy).sqrt();
                 let mut e = smooth(core + 0.7, core - 0.3, dd) * 1.2 + (-dd / rad).exp() * 0.55;
                 if streak > 0.0 {
@@ -331,11 +333,12 @@ impl NightHighway {
             self.fb[k] = self.fb[k].max(s);
         }
 
-        for r in HY..H {
+        for r in HY_R..H {
             let d = self.g_d[r];
             let z = self.g_z[r];
             let ez = self.g_ez[r];
             let cw = 1.0 / d;
+            let cw_px = cw * INV_S;
             let w0 = z - ez / 2.0 + cam - SHUT;
             let w1 = z + ez / 2.0 + cam;
             let dash = (span(w1, DASH, DASH_GAP) - span(w0, DASH, DASH_GAP)) / (w1 - w0);
@@ -346,7 +349,7 @@ impl NightHighway {
 
             for x in 0..W {
                 let k = r * W + x;
-                let cap_x = (x as f32 + 0.5 - VPX) * cw;
+                let cap_x = ((x as f32 + 0.5) * INV_S - VPX) * cw;
                 let wm = self.warm[x];
                 let road = cap_x > ROAD_L && cap_x < ROAD_R;
                 let mut beam = beam_z
@@ -391,10 +394,10 @@ impl NightHighway {
                     )
                 };
 
-                let lo = cap_x - cw / 2.0;
-                let hi = cap_x + cw / 2.0;
-                let yel = (overlap(lo, hi, CENTRE - 0.05, CENTRE + 0.05) / cw) * dash;
-                let wht = (overlap(lo, hi, ROAD_R - 0.04, ROAD_R + 0.04) + overlap(lo, hi, ROAD_L - 0.04, ROAD_L + 0.04)) / cw;
+                let lo = cap_x - cw_px / 2.0;
+                let hi = cap_x + cw_px / 2.0;
+                let yel = (overlap(lo, hi, CENTRE - 0.05, CENTRE + 0.05) / cw_px) * dash;
+                let wht = (overlap(lo, hi, ROAD_R - 0.04, ROAD_R + 0.04) + overlap(lo, hi, ROAD_L - 0.04, ROAD_L + 0.04)) / cw_px;
                 let back = 0.22 + 1.6 * (lr - 0.16) + 0.25 * sheen;
                 if yel > 0.0 {
                     cr = mix(cr, 1.0 * back, yel);
@@ -422,20 +425,20 @@ impl NightHighway {
         }
 
         for &xw in &[POLE_X - 0.45, POLE_X + 0.45] {
-            for x in (VPX as usize + 3)..W {
-                let dx = x as f32 + 0.5 - VPX;
+            for x in (VPX * SCALE + 3.0) as usize..W {
+                let dx = (x as f32 + 0.5) * INV_S - VPX;
                 let z = (F * xw) / dx;
                 if z > FAR {
                     continue;
                 }
                 let u = (z + cam - 3.0).rem_euclid(POLE_GAP) / POLE_GAP;
                 let h = 5.6 - 2.4 * u * (1.0 - u);
-                let yw = HY as f32 + ((1.0 - h) * dx) / xw;
+                let yw = HY + ((1.0 - h) * dx) / xw;
                 let thick = 0.55 * (1.0 + ((1.0 - h) / xw).powi(2)).sqrt();
-                let r0 = (yw - thick).floor().max(0.0) as usize;
-                let r1 = ((yw + thick).ceil() as usize).min(HY + 20).min(H - 1);
+                let r0 = ((yw - thick) * SCALE).floor().max(0.0) as usize;
+                let r1 = (((yw + thick) * SCALE).ceil() as usize).min(HY_R + (20.0 * SCALE) as usize).min(H - 1);
                 for r in r0..=r1 {
-                    let a = clamp01(1.0 - (r as f32 + 0.5 - yw).abs() / thick) * 0.85;
+                    let a = clamp01(1.0 - ((r as f32 + 0.5) * INV_S - yw).abs() / thick) * 0.85;
                     let k = r * W + x;
                     self.fr[k] = mix(self.fr[k], 0.03, a);
                     self.fg[k] = mix(self.fg[k], 0.025, a);
@@ -500,8 +503,8 @@ impl NightHighway {
                     let d = F / mz;
                     let x0 = VPX + 7.0 * d;
                     let x1 = VPX + 14.0 * d;
-                    let y0 = HY as f32 + (1.0 - 1.3) * d;
-                    let y1 = HY as f32 + d;
+                    let y0 = HY + (1.0 - 1.3) * d;
+                    let y1 = HY + d;
                     self.draw_rect(x0, x1, y0, y1, 0.06, 0.05, 0.08, 1.0);
                     for i in 0..6 {
                         if i == 4 {
@@ -516,18 +519,18 @@ impl NightHighway {
                     self.draw_box(4.6, 4.72, 0.0, 2.4, sz, 0.05, 0.04, 0.06, 1.0);
                     let x0 = VPX + 3.0 * d;
                     let x1 = VPX + 6.3 * d;
-                    let y0 = HY as f32 + (1.0 - 3.6) * d;
-                    let y1 = HY as f32 + (1.0 - 2.4) * d;
+                    let y0 = HY + (1.0 - 3.6) * d;
+                    let y1 = HY + (1.0 - 2.4) * d;
                     let bw = x1 - x0;
-                    let c0 = x0.floor().max(0.0) as i32;
-                    let c1 = (x1.ceil() as i32 - 1).min(W as i32 - 1);
-                    let r0 = y0.floor().max(0.0) as i32;
-                    let r1 = (y1.ceil() as i32 - 1).min(H as i32 - 1);
+                    let c0 = (x0 * SCALE).floor().max(0.0) as i32;
+                    let c1 = ((x1 * SCALE).ceil() as i32 - 1).min(W as i32 - 1);
+                    let r0 = (y0 * SCALE).floor().max(0.0) as i32;
+                    let r1 = ((y1 * SCALE).ceil() as i32 - 1).min(H as i32 - 1);
                     for r in r0..=r1 {
                         for x in c0..=c1 {
                             let k = (r as usize) * W + (x as usize);
-                            let u = ((x as f32 + 0.5 - x0) / bw) * 22.0 - 1.5;
-                            let v = ((r as f32 + 0.5 - y0) / (y1 - y0)) * 8.0 - 1.5;
+                            let u = (((x as f32 + 0.5) * INV_S - x0) / bw) * 22.0 - 1.5;
+                            let v = (((r as f32 + 0.5) * INV_S - y0) / (y1 - y0)) * 8.0 - 1.5;
                             let (mut cr, mut cg, mut cb) = (0.1f32, 0.04f32, 0.1f32);
                             if bw < 9.0 {
                                 cr = 1.0;
@@ -546,7 +549,10 @@ impl NightHighway {
                                     cb = 0.38;
                                 }
                             }
-                            let a = overlap(x as f32, x as f32 + 1.0, x0, x1) * overlap(r as f32, r as f32 + 1.0, y0, y1);
+                            let a = overlap(x as f32 * INV_S, (x as f32 + 1.0) * INV_S, x0, x1)
+                                * overlap(r as f32 * INV_S, (r as f32 + 1.0) * INV_S, y0, y1)
+                                * SCALE
+                                * SCALE;
                             self.fr[k] = mix(self.fr[k], cr, a);
                             self.fg[k] = mix(self.fg[k], cg, a);
                             self.fb[k] = mix(self.fb[k], cb, a);
@@ -575,7 +581,7 @@ impl NightHighway {
         {
             let d = F / ahead;
             for &sx in &[-0.36f32, 0.36] {
-                self.draw_glow(VPX + sx * d, HY as f32 + (1.0 - 0.49) * d, 0.07 * d, 0.8 + 0.12 * d, 0.0, 1.0, 0.15, 0.12, 0.6);
+                self.draw_glow(VPX + sx * d, HY + (1.0 - 0.49) * d, 0.07 * d, 0.8 + 0.12 * d, 0.0, 1.0, 0.15, 0.12, 0.6);
             }
         }
         for ci in 0..n_cars {
@@ -584,7 +590,7 @@ impl NightHighway {
             let fade = smooth(FAR, 80.0, cz);
             let near = clamp01(4.0 / cz);
             for &sx in &[-0.33f32, 0.33] {
-                self.draw_glow(VPX + (LANE_L + sx) * d, HY as f32 + (1.0 - 0.34) * d, 0.06 * d, 0.7 + 0.03 * d, 2.0 + 0.5 * d, 1.0, 0.96, 0.85, fade * (0.75 + 0.5 * near));
+                self.draw_glow(VPX + (LANE_L + sx) * d, HY + (1.0 - 0.34) * d, 0.06 * d, 0.7 + 0.03 * d, 2.0 + 0.5 * d, 1.0, 0.96, 0.85, fade * (0.75 + 0.5 * near));
             }
         }
 

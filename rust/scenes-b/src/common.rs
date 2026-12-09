@@ -1,8 +1,10 @@
 //! Shared math, noise, dithering, and palette LUT helpers for scenes-b.
 
-pub const W: usize = 200;
-pub const H: usize = 100;
+pub const W: usize = 300;
+pub const H: usize = 150;
 pub const N: usize = W * H;
+pub const SCALE: f32 = 1.5;
+pub const INV_S: f32 = 2.0 / 3.0;
 
 pub const GLYPHS: [u32; 3] = [
     0x00B7, // '·'

@@ -1,15 +1,17 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, N, TAU, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, INV_S, N,
+    SCALE, TAU, W,
 };
 
-const HZ: usize = 56;
+const LOG_H: f32 = 100.0;
+const HZ: usize = 84;
 const HZ_F: f32 = 56.0;
 const SUN_X: f32 = 134.0;
 const SUN_Y: f32 = HZ_F - 4.5;
 const SR: f32 = 8.5;
-const BOAT: i32 = 112;
-const LANDW: usize = 60;
-const LANDH: usize = HZ + 10;
+const BOAT_X: f32 = 112.0;
+const LANDW: usize = 90;
+const LANDH: usize = HZ + 15;
 const U_DIM: usize = 640;
 const V_DIM: usize = 128;
 const CW: usize = 720;
@@ -54,7 +56,7 @@ const STOPS: [[f32; 4]; 6] = [
     [1.0, 0.88, 0.4, 0.4],
 ];
 
-#[inline]
+#[inline(always)]
 fn gradient(v: f32) -> [f32; 3] {
     let mut i = 1usize;
     while i < STOPS.len() - 1 && v > STOPS[i][0] {
@@ -66,19 +68,19 @@ fn gradient(v: f32) -> [f32; 3] {
     [mix(a[1], b[1], k), mix(a[2], b[2], k), mix(a[3], b[3], k)]
 }
 
-#[inline]
+#[inline(always)]
 fn ridge(x: f32) -> f32 {
     let t = (x - 19.0) / 9.0;
     HZ_F + 2.5 - 11.0 * smooth(54.0, 32.0, x).powf(0.7) - 2.4 * (-t * t).exp()
         - 2.0 * fbm(x * 0.21, 3.3, 3)
 }
 
-#[inline]
+#[inline(always)]
 fn shore(x: f32) -> f32 {
     HZ_F + 1.5 + 5.0 * smooth(54.0, 4.0, x)
 }
 
-#[inline]
+#[inline(always)]
 fn stack(x: f32) -> f32 {
     if x > 52.0 && x < 58.0 {
         let t = (x - 55.0) / 3.0;
@@ -88,14 +90,14 @@ fn stack(x: f32) -> f32 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn deck_at(u: f32, v: f32) -> f32 {
     let q = fbm_wrap(u * 0.0125, v * 0.06, 2, 8, 0);
     let patch = fbm_wrap(u * 0.00625, v * 0.03 + 7.0, 2, 4, 0);
     fbm_wrap(u * 0.040625 + q * 1.6, v * 0.3, 5, 26, 0) + 0.25 * (patch - 0.5)
 }
 
-#[inline]
+#[inline(always)]
 fn lower_at(x: f32, y: f32) -> f32 {
     let b = fbm_wrap(x / 40.0, y * 0.3, 4, (CW / 40) as i32, 0);
     let gaps = fbm_wrap(x / 120.0, 5.0, 2, (CW / 120) as i32, 0);
@@ -124,10 +126,11 @@ impl OceanSunset {
     pub fn new() -> Self {
         let mut sky = vec![0.0f32; HZ * W * 3];
         for r in 0..HZ {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let v = y / HZ_F;
             for x in 0..W {
-                let dx = x as f32 + 0.5 - SUN_X;
+                let px = (x as f32 + 0.5) * INV_S;
+                let dx = px - SUN_X;
                 let dy = (y - SUN_Y) * 1.6;
                 let d = (dx * dx + dy * dy).sqrt();
                 let near = (-dx.abs() / 62.0).exp();
@@ -139,9 +142,9 @@ impl OceanSunset {
                 g[2] = mix(g[2], 0.3, warm);
                 let fall = mix(1.0, 0.86 + 0.14 * near, smooth(0.6, 1.0, v));
                 let glow = (-d / 40.0).exp() * 0.15 + (-d / 9.0).exp() * 0.1;
-                let haze = 0.82 + 0.36 * fbm(x as f32 * 0.03, y * 0.12, 3);
+                let haze = 0.82 + 0.36 * fbm(px * 0.03, y * 0.12, 3);
                 let k = (r * W + x) * 3;
-                let vx = (x as f32 + 0.5 - 100.0).abs() / 100.0;
+                let vx = (px - 100.0).abs() / 100.0;
                 let vig = (1.0 - 0.08 * vx * vx) * haze * fall;
                 sky[k] = g[0] * (0.85 + 0.15 * near) * vig + glow;
                 sky[k + 1] = g[1] * (0.65 + 0.35 * near) * vig + glow * 0.7;
@@ -155,19 +158,19 @@ impl OceanSunset {
         let mut lb = vec![0.0f32; N];
         let mut edge = vec![-1.0f32; LANDH];
         for r in 0..LANDH {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..LANDW {
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 if y >= ridge(xc) && y < shore(xc) {
-                    edge[r] = x as f32;
+                    edge[r] = xc;
                 }
             }
         }
         for r in 0..LANDH {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..LANDW {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let t0 = ridge(xc);
                 let st = stack(xc);
                 let mut cr = 0.0f32;
@@ -177,7 +180,7 @@ impl OceanSunset {
                     land[k] = 1;
                     let is_stack = !(y >= t0 && y < shore(xc));
                     let top = if is_stack { st } else { t0 };
-                    let s = 0.6 + 0.8 * fbm(x as f32 * 0.22, y * 0.7, 3);
+                    let s = 0.6 + 0.8 * fbm(xc * 0.22, y * 0.7, 3);
                     cr = 0.06 * s;
                     cg = 0.042 * s;
                     cb = 0.15 * s;
@@ -189,11 +192,11 @@ impl OceanSunset {
                         },
                     );
                     let rim = smooth(top + 2.4, top + 0.4, y) * facing;
-                    let crag = smooth(0.35, 0.75, fbm(x as f32 * 0.4 + 3.0, y * 0.5, 3));
+                    let crag = smooth(0.35, 0.75, fbm(xc * 0.4 + 3.0, y * 0.5, 3));
                     let face = if is_stack {
                         smooth(53.5, 57.5, xc) * 0.7
                     } else if edge[r] > 30.0 {
-                        (-(edge[r] - x as f32) / 4.0).exp() * smooth(HZ_F + 5.0, HZ_F - 4.0, y)
+                        (-(edge[r] - xc) / 4.0).exp() * smooth(HZ_F + 5.0, HZ_F - 4.0, y)
                     } else {
                         0.0
                     };
@@ -231,12 +234,13 @@ impl OceanSunset {
                 }
             }
         }
-        for r in (HZ - 10)..(HZ + 4) {
-            let y = r as f32 + 0.5;
-            for x in (BOAT - 6)..=(BOAT + 6) {
-                let xu = x as usize;
-                let k = r * W + xu;
-                let ex = x as f32 + 0.5 - BOAT as f32;
+        let boat_x0 = ((BOAT_X - 6.0) * SCALE).floor() as usize;
+        let boat_x1 = ((BOAT_X + 6.0) * SCALE).ceil() as usize;
+        for r in (HZ - 15)..(HZ + 6) {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in boat_x0..=boat_x1 {
+                let k = r * W + x;
+                let ex = (x as f32 + 0.5) * INV_S - BOAT_X;
                 let hull = y >= HZ_F + 1.0 && y < HZ_F + 3.0 && (ex - 0.3).abs() < 4.6 - (y - HZ_F - 1.0) * 1.3;
                 let mast = ex.abs() < 0.5 && y >= HZ_F - 9.0 && y < HZ_F + 1.0;
                 let main = ex > 0.0 && y >= HZ_F - 8.5 && y < HZ_F + 0.5 && ex < 0.6 + (y - (HZ_F - 8.5)) * 0.42;
@@ -262,14 +266,16 @@ impl OceanSunset {
         }
         let mut thin_top = vec![0.0f32; W * HZ];
         for r in 0..HZ {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
-                thin_top[r * W + x] = fbm(x as f32 * 0.05 + 11.0, r as f32 * 0.15, 2);
+                let px = (x as f32 + 0.5) * INV_S;
+                thin_top[r * W + x] = fbm(px * 0.05 + 11.0, y * 0.15, 2);
             }
         }
         let mut lo_cover = vec![0.0f32; CW * HZ];
         let mut lo_lit = vec![0.0f32; CW * HZ];
         for r in 0..HZ {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
                 let k = r * CW + x;
                 let dl = lower_at(x as f32, y);
@@ -301,7 +307,7 @@ impl OceanSunset {
         let d_lo = t * 1.7;
 
         for r in 0..HZ {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let v = y / HZ_F;
             let dd_plane = 58.0 / (HZ_F - y + 2.5);
             let far = smooth(4.8, 2.7, dd_plane) * smooth(1.08, 1.7, dd_plane);
@@ -318,7 +324,8 @@ impl OceanSunset {
                 let mut cr = self.sky[s];
                 let mut cg = self.sky[s + 1];
                 let mut cb = self.sky[s + 2];
-                let dx = x as f32 + 0.5 - SUN_X;
+                let px = (x as f32 + 0.5) * INV_S;
+                let dx = px - SUN_X;
                 let dy = y - SUN_Y;
                 let mut disc = 0.0f32;
                 let ds = (dx * dx + (dy / 0.9) * (dy / 0.9)).sqrt();
@@ -366,7 +373,7 @@ impl OceanSunset {
                         cb = mix(cb, mix(sb, hb, b), c);
                     }
                 }
-                let sx = x as f32 + d_lo;
+                let sx = px + d_lo;
                 let ix_f = sx.floor();
                 let fx = sx - ix_f;
                 let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
@@ -375,7 +382,7 @@ impl OceanSunset {
                 let dx13 = dx / 13.0;
                 let c = (self.lo_cover[i0] + (self.lo_cover[i1] - self.lo_cover[i0]) * fx)
                     * (1.0 - 0.75 * (-dx13 * dx13).exp())
-                    * (1.0 - 0.85 * smooth(76.0, 50.0, x as f32));
+                    * (1.0 - 0.85 * smooth(76.0, 50.0, px));
                 if c > 0.01 {
                     cloud = cloud.max(c);
                     let l = self.lo_lit[i0] + (self.lo_lit[i1] - self.lo_lit[i0]) * fx;
@@ -385,9 +392,9 @@ impl OceanSunset {
                     cg = mix(cg, 0.09 + 0.55 * rim, a);
                     cb = mix(cb, 0.24 + 0.18 * rim, a);
                 }
-                if r < 22 && cloud < 0.05 && hash(x as i32, r as i32 * 5 + 3) > 0.993 {
+                if y < 22.0 && cloud < 0.05 && hash(x as i32, r as i32 * 5 + 3) > 0.993 {
                     let tw = 0.55 + 0.45 * (t * (0.8 + hash(r as i32, x as i32) * 1.6) + hash(x as i32, r as i32) * 6.28).sin();
-                    let st = tw * smooth(22.0, 4.0, r as f32) * 0.75;
+                    let st = tw * smooth(22.0, 4.0, y) * 0.75;
                     cr = cr.max(st * 0.95);
                     cg = cg.max(st * 0.85);
                     cb = cb.max(st);
@@ -405,7 +412,7 @@ impl OceanSunset {
         }
 
         for r in HZ..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let dz = y - HZ_F;
             let z = 36.0 / dz;
             let rows = 36.0 / (dz * dz);
@@ -415,16 +422,17 @@ impl OceanSunset {
             let fx = (0.9 / (1.0 + dz * 0.06)) * 0.35;
             let fy = 1.6 / (1.0 + dz * 0.05);
             let fres = 0.24 + 0.46 * (-dz / 8.0).exp();
-            let depth = smooth(HZ_F, H as f32, y);
-            let fade = smooth(H as f32 + 6.0, H as f32 - 4.0, y);
+            let depth = smooth(HZ_F, LOG_H, y);
+            let fade = smooth(LOG_H + 6.0, LOG_H - 4.0, y);
             for x in 0..W {
                 let k = r * W + x;
                 if self.land[k] != 0 {
                     write_halftone(cells, &mut self.lut, k, r, x, self.lr[k], self.lg[k], self.lb[k], 0.02, 1.0, true);
                     continue;
                 }
-                let dx = x as f32 + 0.5 - SUN_X;
-                let x_proj = (x as f32 + 0.5 - 100.0) / dz;
+                let px = (x as f32 + 0.5) * INV_S;
+                let dx = px - SUN_X;
+                let x_proj = (px - 100.0) / dz;
                 let p = 13.0 * (z + 0.05 * x_proj) + 2.2 * fbm(x_proj * 0.35 + 3.0, z * 0.4, 2) + t * 0.8;
                 let wv = p.sin();
                 let slope = p.cos();
@@ -436,16 +444,16 @@ impl OceanSunset {
                     sz += c * kz;
                     sxl += c * kx;
                 }
-                let ry = ((HZ_F - 1.0 - dz * 0.85 - 70.0 * sz).round() as i32).clamp(0, HZ as i32 - 1) as usize;
-                let rx = ((x as f32 - 60.0 * sxl).round() as i32).clamp(0, W as i32 - 1) as usize;
+                let ry = (((HZ_F - 1.0 - dz * 0.85 - 70.0 * sz) * SCALE).round() as i32).clamp(0, HZ as i32 - 1) as usize;
+                let rx = (((px - 60.0 * sxl) * SCALE).round() as i32).clamp(0, W as i32 - 1) as usize;
                 let q = ry * W + rx;
-                let rip = noise(x as f32 * fx * 1.4 + 13.0 - t * 0.15, y * fy * 1.1 + t * 0.25);
+                let rip = noise(px * fx * 1.4 + 13.0 - t * 0.15, y * fy * 1.1 + t * 0.25);
                 let rf = fres * (0.5 + 1.1 * rip * rip);
                 let mut cr = self.skr[q] * rf * 0.8 + 0.03 - 0.01 * depth;
                 let mut cg = self.skg[q] * rf * 0.75 + 0.022;
                 let mut cb = self.skb[q] * rf + 0.095 + 0.03 * depth;
-                let n = 0.55 * noise(x as f32 * fx + t * 0.3, y * fy * 1.3 - t * 0.4)
-                    + 0.45 * noise(x as f32 * fx * 1.7 - t * 0.4, y * fy * 2.0 + t * 0.3 + 40.0);
+                let n = 0.55 * noise(px * fx + t * 0.3, y * fy * 1.3 - t * 0.4)
+                    + 0.45 * noise(px * fx * 1.7 - t * 0.4, y * fy * 2.0 + t * 0.3 + 40.0);
                 let wave = (p / TAU).floor();
                 let crest = (0.5 + 0.5 * wv).powf(7.0) * swell_amt * smooth(0.4, 0.65, noise(x_proj * 2.5 + 7.0, wave * 3.7));
                 let dx_pw = dx / pw;
@@ -468,18 +476,18 @@ impl OceanSunset {
                 cr += catch_l * 0.95;
                 cg += catch_l * mix(0.3, 0.7, soft);
                 cb += catch_l * mix(0.5, 0.3, soft);
-                let dash = smooth(0.4, 0.7, noise(x as f32 * 0.18 + t * 0.25, y * 0.9 - t * 0.5));
+                let dash = smooth(0.4, 0.7, noise(px * 0.18 + t * 0.25, y * 0.9 - t * 0.5));
                 let dx_col = dx / (1.0 + dz * 0.22);
                 let col = (-dx_col * dx_col).exp() * (-dz / 5.0).exp() * (0.6 + 0.4 * n) * smooth(0.0, 3.0, dz) * dash;
                 cr += col;
                 cg += col * 0.8;
                 cb += col * 0.45;
-                if x < LANDW + 4 && dz < 26.0 {
-                    let xs = x as f32 + 0.5 + 1.3 * (y * 1.1 + t * 1.2 + x as f32 * 0.05).sin();
-                    let ix = (xs as i32).clamp(0, LANDW as i32 - 1) as usize;
-                    let ft = shore(ix as f32 + 0.5);
+                if x < LANDW + 6 && dz < 26.0 {
+                    let xs = px + 1.3 * (y * 1.1 + t * 1.2 + px * 0.05).sin();
+                    let ix = ((xs * SCALE).floor() as i32).clamp(0, LANDW as i32 - 1) as usize;
+                    let ft = shore((ix as f32 + 0.5) * INV_S);
                     if y > ft {
-                        let my = (2.0 * ft - y).floor() as i32;
+                        let my = ((2.0 * ft - y) * SCALE).floor() as i32;
                         if my >= 0 && (my as usize) < LANDH {
                             let m = my as usize * W + ix;
                             if self.land[m] != 0 {
@@ -489,15 +497,15 @@ impl OceanSunset {
                                 cb = mix(cb, self.lb[m] * 0.85 + 0.05, a);
                             }
                         }
-                        let foam = smooth(ft + 1.6, ft + 0.3, y) * smooth(0.45, 0.8, noise(x as f32 * 0.5 - t * 0.4, t * 0.3));
+                        let foam = smooth(ft + 1.6, ft + 0.3, y) * smooth(0.45, 0.8, noise(px * 0.5 - t * 0.4, t * 0.3));
                         cr += 0.5 * foam;
                         cg += 0.3 * foam;
                         cb += 0.35 * foam;
                     }
                 }
-                if dz > 2.5 && dz < 14.0 && (x as i32) > BOAT - 8 && (x as i32) < BOAT + 8 {
-                    let ix = (x as f32 + 0.5 + 0.9 * (y * 1.3 + t * 1.6).sin()) as i32;
-                    let my = (2.0 * (HZ_F + 3.0) - y).floor() as i32;
+                if dz > 2.5 && dz < 14.0 && px > BOAT_X - 8.0 && px < BOAT_X + 8.0 {
+                    let ix = ((px + 0.9 * (y * 1.3 + t * 1.6).sin()) * SCALE).floor() as i32;
+                    let my = ((2.0 * (HZ_F + 3.0) - y) * SCALE).floor() as i32;
                     if ix >= 0 && (ix as usize) < W && my >= 0 && (my as usize) < H {
                         let m = my as usize * W + ix as usize;
                         if self.land[m] == 3 {

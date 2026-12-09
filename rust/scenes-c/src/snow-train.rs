@@ -1,11 +1,14 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, N, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, INV_S, N,
+    SCALE, W,
 };
 
+const LOG_W: f32 = 200.0;
+const LOG_H: f32 = 100.0;
 const MOON_X: f32 = 152.0;
 const MOON_Y: f32 = 15.0;
 const MOON_R: f32 = 7.0;
-const ROOF: usize = 42;
+const ROOF_F: f32 = 42.0;
 const LAMP_Y: f32 = 47.0;
 const SPEED: f32 = 7.0;
 const LEN: f32 = 156.0;
@@ -13,7 +16,7 @@ const MOUTH: f32 = 185.0;
 const PERIOD: f32 = MOUTH + LEN + 40.0;
 
 const CW: usize = 600;
-const CH: usize = 40;
+const CH: usize = 60;
 
 const SKY: u8 = 0;
 const FAR: u8 = 1;
@@ -65,13 +68,13 @@ fn river_w(x: f32) -> f32 {
     2.4 + 0.8 * (x * 0.07 + 2.0).sin()
 }
 
-#[inline]
-fn pine(x: i32, y: f32, cx: f32, base: f32, h: f32, w: f32) -> u8 {
+#[inline(always)]
+fn pine(px: f32, y: f32, cx: f32, base: f32, h: f32, w: f32) -> u8 {
     let dy = y - (base - h);
     if dy < 0.0 || dy > h {
         return 0;
     }
-    let dx = x as f32 + 0.5 - cx;
+    let dx = px - cx;
     if dy > h - 1.5 {
         return if dx.abs() < 0.6 { 1 } else { 0 };
     }
@@ -83,7 +86,7 @@ fn pine(x: i32, y: f32, cx: f32, base: f32, h: f32, w: f32) -> u8 {
         return 0;
     }
     let top = local < 0.3 && dx.abs() > hw * 0.35;
-    let lee = dx > hw * 0.45 && hash(x * 3 + 1, y as i32 * 7) > 0.45;
+    let lee = dx > hw * 0.45 && hash((px * SCALE) as i32 * 3 + 1, (y * SCALE) as i32 * 7) > 0.45;
     if top || lee || dy < 1.2 {
         2
     } else {
@@ -91,7 +94,7 @@ fn pine(x: i32, y: f32, cx: f32, base: f32, h: f32, w: f32) -> u8 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn relief(x: f32, y: f32) -> f32 {
     let n = fbm(x * 0.05 + y * 0.03, y * 0.11, 4);
     1.0 - (2.0 * n - 1.0).abs()
@@ -163,21 +166,23 @@ impl SnowTrain {
         let mut r_arr = vec![0.0f32; W + 1];
         let mut b_arr = vec![0.0f32; W + 1];
         for x in 0..=W {
-            g_arr[x] = ground_y(x as f32 + 0.5);
-            r_arr[x] = ridge_y(x as f32 + 0.5);
-            b_arr[x] = woods_y(x as f32 + 0.5);
+            let px = (x as f32 + 0.5) * INV_S;
+            g_arr[x] = ground_y(px);
+            r_arr[x] = ridge_y(px);
+            b_arr[x] = woods_y(px);
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let v = y / 50.0;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
-                let dmx = x as f32 + 0.5 - MOON_X;
+                let dmx = px - MOON_X;
                 let dmy = y - MOON_Y;
                 let dm = dmx.hypot(dmy);
                 let halo = (-dm / 26.0).exp() * 0.3 + (-dm / 10.0).exp() * 0.4;
-                let veil = 0.88 + 0.24 * fbm(x as f32 * 0.05, y * 0.08, 3);
+                let veil = 0.88 + 0.24 * fbm(px * 0.05, y * 0.08, 3);
                 set(
                     k,
                     SKY,
@@ -189,10 +194,10 @@ impl SnowTrain {
 
                 if y >= r_arr[x] {
                     let depth = y - r_arr[x];
-                    let fall = (r_arr[(x + 3).min(W)] - r_arr[x.saturating_sub(3)]) / 6.0;
-                    let h0 = relief(x as f32, y);
-                    let face = clamp01(0.45 + fall * 1.6 + 5.0 * (h0 - relief(x as f32 + 1.3, y - 0.9)));
-                    let streak = noise(x as f32 * 0.3 + y * 0.12, y * 0.05);
+                    let fall = (r_arr[(x + 4).min(W)] - r_arr[x.saturating_sub(4)]) / (8.0 * INV_S);
+                    let h0 = relief(px, y);
+                    let face = clamp01(0.45 + fall * 1.6 + 5.0 * (h0 - relief(px + 1.3, y - 0.9)));
+                    let streak = noise(px * 0.3 + y * 0.12, y * 0.05);
                     let rim = smooth(2.0, 0.0, depth) * 0.45;
                     let s = ((0.16 + 0.95 * face * face) * (0.7 + 0.45 * streak) + rim) * (1.0 - 0.75 * smooth(7.0, 22.0, depth));
                     let mist = smooth(36.0, 52.0, y);
@@ -208,7 +213,7 @@ impl SnowTrain {
                 if y >= b_arr[x] {
                     let fleck = if hash(x as i32 * 5 + 3, r as i32 * 9 + 1) > 0.8 { 1.0 } else { 0.0 };
                     let deep = smooth(b_arr[x], b_arr[x] + 10.0, y);
-                    let n = fbm(x as f32 * 0.2, y * 0.3, 2);
+                    let n = fbm(px * 0.2, y * 0.3, 2);
                     let m = 0.5 * (1.0 - deep);
                     set(
                         k,
@@ -223,18 +228,19 @@ impl SnowTrain {
         }
 
         let mut x_cur = -2.0f32;
-        while x_cur < W as f32 + 2.0 {
+        while x_cur < LOG_W + 2.0 {
             let cx = x_cur + hash((x_cur * 7.0) as i32, 22);
             let base = woods_y(cx) + 3.0;
             let h = 4.0 + hash((cx * 11.0) as i32, 23) * 5.0;
             let w = 1.3 + hash((cx * 5.0) as i32, 24) * 1.0;
-            let r0 = (base - h).floor().max(0.0) as usize;
-            let r1 = ((base + 1.0) as usize).min(H);
-            let x0 = (cx - w - 1.0).floor().max(0.0) as usize;
-            let x1 = ((cx + w + 1.0) as usize).min(W);
+            let r0 = ((base - h) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((base + 1.0) * SCALE).ceil() as usize).min(H);
+            let x0 = ((cx - w - 1.0) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((cx + w + 1.0) * SCALE).ceil() as usize).min(W);
             for r in r0..r1 {
+                let y = (r as f32 + 0.5) * INV_S;
                 for xx in x0..x1 {
-                    let p = pine(xx as i32, r as f32 + 0.5, cx, base, h, w);
+                    let p = pine((xx as f32 + 0.5) * INV_S, y, cx, base, h, w);
                     if p == 0 {
                         continue;
                     }
@@ -250,21 +256,23 @@ impl SnowTrain {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let g = g_arr[x];
-                if x < 176 && y >= 49.0 && y < g + 0.5 {
-                    let i = ((x as f32 + 0.5 - 8.0) / 20.0).round();
-                    let dx = x as f32 + 0.5 - (8.0 + 20.0 * i);
+                if px < 176.0 && y >= 49.0 && y < g + 0.5 {
+                    let i = ((px - 8.0) / 20.0).round();
+                    let dx = px - (8.0 + 20.0 * i);
                     let hw = 7.0 - (y - 66.0).max(0.0) * 0.05;
                     let dy66 = y - 66.0;
                     let open = y > 59.0 && (if y < 66.0 { dx * dx + dy66 * dy66 < 49.0 } else { dx.abs() < hw });
                     if !open {
-                        let course = (r as i32 - 49).div_euclid(3);
-                        let bx = (x as i32 + (course & 1) * 3).div_euclid(6);
-                        let mortar = (r - 49) % 3 == 0 || (x + ((course & 1) as usize) * 3) % 6 == 0;
-                        let mut s = 0.55 + 0.4 * hash(bx, course) + 0.25 * fbm(x as f32 * 0.3, y * 0.3, 2);
+                        let course = ((y - 49.0) / 3.0).floor() as i32;
+                        let bx = ((px + (course & 1) as f32 * 3.0) / 6.0).floor() as i32;
+                        let mortar = (y - 49.0).rem_euclid(3.0) < 0.7
+                            || (px + (course & 1) as f32 * 3.0).rem_euclid(6.0) < 0.7;
+                        let mut s = 0.55 + 0.4 * hash(bx, course) + 0.25 * fbm(px * 0.3, y * 0.3, 2);
                         if mortar {
                             s *= 0.6;
                         }
@@ -281,18 +289,18 @@ impl SnowTrain {
                         let mut cg = mix(0.085 * s, 0.2, mist);
                         let mut cb = mix(0.13 * s, 0.3, mist);
                         let mut kd = STONE;
-                        if r == 49 {
+                        if y < 50.0 {
                             let n = 0.85 + 0.15 * hash(x as i32, 77);
                             cr = 0.62 * n;
                             cg = 0.7 * n;
                             cb = 0.86 * n;
                             kd = CAP;
-                        } else if r == 53 || r == 66 {
+                        } else if (y >= 53.0 && y < 54.0) || (y >= 66.0 && y < 67.0) {
                             let n = if hash(x as i32 * 3, r as i32) > 0.3 { 1.0 } else { 0.5 };
                             cr = 0.5 * n;
                             cg = 0.58 * n;
                             cb = 0.76 * n;
-                        } else if r == 54 {
+                        } else if y >= 54.0 && y < 55.0 {
                             cr *= 0.45;
                             cg *= 0.45;
                             cb *= 0.5;
@@ -301,17 +309,17 @@ impl SnowTrain {
                     }
                 }
                 if y >= g {
-                    let slope = g_arr[(x + 1).min(W)] - g;
+                    let slope = (g_arr[(x + 1).min(W)] - g) * SCALE;
                     let face = clamp01(0.5 + slope * 1.4);
                     let crest = (-(y - g) / 2.5).exp() * 0.18;
-                    let ripple = 0.06 * (x as f32 * 0.35 + y * 1.1 + fbm(x as f32 * 0.05, y * 0.05, 2) * 9.0).sin();
-                    let s = 0.12 + 0.24 * fbm(x as f32 * 0.07, y * 0.12, 4) + 0.34 * face + 1.8 * crest + ripple;
+                    let ripple = 0.06 * (px * 0.35 + y * 1.1 + fbm(px * 0.05, y * 0.05, 2) * 9.0).sin();
+                    let s = 0.12 + 0.24 * fbm(px * 0.07, y * 0.12, 4) + 0.34 * face + 1.8 * crest + ripple;
                     set(k, FRONT, 0.42 * s, 0.53 * s, 0.82 * s, 0.1);
-                    let ry = river_y(x as f32 + 0.5);
-                    let rw = river_w(x as f32 + 0.5);
+                    let ry = river_y(px);
+                    let rw = river_w(px);
                     if (y - ry).abs() < rw && y > g + 2.0 {
-                        let n = fbm(x as f32 * 0.12, y * 0.7, 3);
-                        let crack = if (noise(x as f32 * 0.22, y * 0.9) - 0.5).abs() < 0.035 { 0.18 } else { 0.0 };
+                        let n = fbm(px * 0.12, y * 0.7, 3);
+                        let crack = if (noise(px * 0.22, y * 0.9) - 0.5).abs() < 0.035 { 0.18 } else { 0.0 };
                         let edge = smooth(rw, rw - 1.2, (y - ry).abs());
                         set(
                             k,
@@ -322,22 +330,23 @@ impl SnowTrain {
                             0.16,
                         );
                     }
-                    if y > 98.0 + 1.5 * noise(x as f32 * 0.1, 3.0) {
+                    if y > 98.0 + 1.5 * noise(px * 0.1, 3.0) {
                         set(k, FRONT, 0.22, 0.27, 0.4, 0.12);
                     }
                 }
-                if x >= 174 && x < 189 && y >= 35.0 && y < 53.0 {
-                    let dx = x as f32 + 0.5 - 181.5;
+                if px >= 174.0 && px < 189.0 && y >= 35.0 && y < 53.0 {
+                    let dx = px - 181.5;
                     let dy45 = y - 45.0;
                     let open = (if y >= 45.0 { dx.abs() < 4.5 } else { dx * dx + dy45 * dy45 < 20.25 }) && y < 52.5;
                     if open {
                         set(k, MOUTH_K, 0.015, 0.015, 0.03, 0.0);
-                    } else if r == 35 {
+                    } else if y < 36.0 {
                         set(k, CAP, 0.62, 0.7, 0.86, 0.12);
                     } else {
                         let ring = dx.hypot(dy45) < 6.2 && y < 46.0;
-                        let mortar = (r - 35) % 3 == 0 || (x + ((r / 3) & 1) * 3) % 5 == 0;
-                        let s = (0.5 + 0.3 * hash((x >> 2) as i32, (r / 3) as i32))
+                        let mortar = (y - 35.0).rem_euclid(3.0) < 0.7
+                            || (px + ((y / 3.0) as i32 & 1) as f32 * 3.0).rem_euclid(5.0) < 0.7;
+                        let s = (0.5 + 0.3 * hash((px / 4.0) as i32, (y / 3.0) as i32))
                             * (if mortar { 0.75 } else { 1.0 })
                             * (if ring { 1.2 } else { 1.0 });
                         set(k, STONE, 0.21 * s, 0.24 * s, 0.32 * s, 0.12);
@@ -350,43 +359,57 @@ impl SnowTrain {
         let mut panes = Vec::new();
         for &(x0, w) in &[(115usize, 10usize), (128, 9), (141, 10)] {
             let mut base_f = 0.0f32;
-            for x in x0..=(x0 + w) {
+            let px0 = (x0 as f32 * SCALE).floor() as usize;
+            let px1 = (((x0 + w) as f32 + 1.0) * SCALE).ceil() as usize;
+            for x in px0..=px1.min(W) {
                 base_f = base_f.max(g_arr[x]);
             }
-            let base = base_f.round() as usize + 1;
-            for r in (base - 9)..=base {
-                let y = r as f32 + 0.5;
-                for x in (x0 - 1)..=(x0 + w + 1) {
+            let base = base_f.round() + 1.0;
+            let r0 = ((base - 9.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = ((base * SCALE).ceil() as usize).min(H - 1);
+            let xp0 = ((x0 as f32 - 1.0) * SCALE).floor().max(0.0) as usize;
+            let xp1 = (((x0 + w + 1) as f32 + 1.0) * SCALE).ceil() as usize;
+            for r in r0..=r1 {
+                let y = (r as f32 + 0.5) * INV_S;
+                for x in xp0..=xp1.min(W - 1) {
+                    let px = (x as f32 + 0.5) * INV_S;
                     let k = r * W + x;
-                    if r > base - 5 && x >= x0 && x <= x0 + w {
+                    if y > base - 5.0 && px >= x0 as f32 && px <= (x0 + w) as f32 + 1.0 {
                         let s = 0.6 + 0.4 * hash(x as i32, r as i32 * 3);
                         set(k, FRONT, 0.06 * s, 0.065 * s, 0.09 * s, 0.02);
-                        if (x == x0 + 2 || x == x0 + 3 || x == x0 + w - 3 || x == x0 + w - 2) && r >= base - 3 && r <= base - 2 {
+                        let lx = (px - x0 as f32).floor() as i32;
+                        if (lx == 2 || lx == 3 || lx == w as i32 - 3 || lx == w as i32 - 2)
+                            && y >= base - 3.5
+                            && y <= base - 1.5
+                        {
                             set(k, PANE, 1.0, 0.74, 0.34, 0.3);
-                            panes.push((x as f32 + 0.5, y));
+                            panes.push((px, y));
                         }
-                        if r == base && hash(x as i32, 91) > 0.4 {
+                        if y >= base - 0.5 && hash(x as i32, 91) > 0.4 {
                             set(k, FRONT, 0.5, 0.58, 0.78, 0.2);
                         }
-                    } else if r <= base - 5 {
-                        let half = (w as f32 / 2.0 + 1.5) * ((y - (base as f32 - 9.0)) / 4.5);
+                    } else if y <= base - 5.0 {
+                        let half = (w as f32 / 2.0 + 1.5) * ((y - (base - 9.0)) / 4.5);
                         let cx = x0 as f32 + w as f32 / 2.0 + 0.5;
-                        if (x as f32 + 0.5 - cx).abs() <= half {
-                            let lit = if x as f32 + 0.5 > cx { 1.0 } else { 0.82 };
+                        if (px - cx).abs() <= half {
+                            let lit = if px > cx { 1.0 } else { 0.82 };
                             set(k, FRONT, 0.84 * lit, 0.89 * lit, 1.0 * lit, 0.3);
-                            if r == base - 5 {
+                            if y > base - 6.0 {
                                 set(k, FRONT, 0.05, 0.05, 0.08, 0.02);
                             }
                         }
                     }
                 }
             }
-            let cx = x0 + w - 2;
-            for r in (base - 10)..(base - 7) {
+            let cx_f = (x0 + w - 2) as f32 + 0.5;
+            let cx = (cx_f * SCALE).floor() as usize;
+            let cr0 = ((base - 10.0) * SCALE).floor() as usize;
+            let cr1 = ((base - 7.0) * SCALE).floor() as usize;
+            for r in cr0..cr1 {
                 set(r * W + cx, FRONT, 0.14, 0.1, 0.1, 0.08);
             }
-            set((base - 10) * W + cx, FRONT, 0.6, 0.68, 0.86, 0.2);
-            chimneys.push((cx as f32 + 0.5, (base - 10) as f32));
+            set(cr0 * W + cx, FRONT, 0.6, 0.68, 0.86, 0.2);
+            chimneys.push((cx_f, base - 10.0));
         }
 
         let mut trees: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -395,7 +418,7 @@ impl SnowTrain {
             while x < to {
                 if !(x > 114.0 && x < 156.0) {
                     let h = h_min + hash((x * 3.0) as i32, seed + 1) * (h_max - h_min);
-                    let idx = (x.round() as i32).clamp(0, W as i32) as usize;
+                    let idx = ((x * SCALE).round() as i32).clamp(0, W as i32) as usize;
                     trees.push((x, g_arr[idx] + 1.5, h, h * 0.36));
                 }
                 x += gap + hash((x * 7.0) as i32, seed) * gap;
@@ -406,7 +429,7 @@ impl SnowTrain {
         plant(189.0, 203.0, 3.0, 8.0, 14.0, 60);
         for i in 0..150 {
             let x = hash(i, 71) * 206.0 - 3.0;
-            let idx = (x.round() as i32).clamp(0, W as i32) as usize;
+            let idx = ((x * SCALE).round() as i32).clamp(0, W as i32) as usize;
             let g = g_arr[idx];
             let base = g + 4.0 + hash(i, 72) * (93.0 - g);
             if base > 91.0
@@ -419,9 +442,9 @@ impl SnowTrain {
             let h = 5.0 + hash(i, 73) * 5.0;
             trees.push((x, base, h, h * 0.38));
         }
-        trees.push((112.0, g_arr[112] + 1.5, 12.0, 4.2));
-        trees.push((158.0, g_arr[158] + 1.5, 10.0, 3.6));
-        trees.push((161.0, g_arr[161] + 1.5, 13.0, 4.5));
+        trees.push((112.0, g_arr[(112.0 * SCALE) as usize] + 1.5, 12.0, 4.2));
+        trees.push((158.0, g_arr[(158.0 * SCALE) as usize] + 1.5, 10.0, 3.6));
+        trees.push((161.0, g_arr[(161.0 * SCALE) as usize] + 1.5, 13.0, 4.5));
         trees.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         trees.push((8.0, 104.0, 40.0, 11.0));
         trees.push((25.0, 103.0, 28.0, 8.0));
@@ -429,13 +452,14 @@ impl SnowTrain {
 
         for &(cx, base, h, w) in &trees {
             let big = h > 20.0;
-            let r0 = (base - h).floor().max(0.0) as usize;
-            let r1 = (base + 1.0).min(H as f32) as usize;
-            let x0 = (cx - w - 1.0).floor().max(0.0) as usize;
-            let x1 = (cx + w + 1.0).min(W as f32) as usize;
+            let r0 = ((base - h) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((base + 1.0) * SCALE).ceil() as usize).min(H);
+            let x0 = ((cx - w - 1.0) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((cx + w + 1.0) * SCALE).ceil() as usize).min(W);
             for r in r0..r1 {
+                let y = (r as f32 + 0.5) * INV_S;
                 for x in x0..x1 {
-                    let p = pine(x as i32, r as f32 + 0.5, cx, base, h, w);
+                    let p = pine((x as f32 + 0.5) * INV_S, y, cx, base, h, w);
                     if p == 0 {
                         continue;
                     }
@@ -452,14 +476,16 @@ impl SnowTrain {
         }
 
         for r in 0..H {
-            for x in 100..160 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in 150..240 {
+                let px_cell = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 if kind[k] != FRONT || bb[k] < 0.15 {
                     continue;
                 }
                 let mut a = 0.0f32;
                 for &(px, py) in &panes {
-                    let d = (x as f32 + 0.5 - px).hypot((r as f32 + 0.5 - py) * 1.3);
+                    let d = (px_cell - px).hypot((y - py) * 1.3);
                     a += (-d / 1.5).exp() * 0.2;
                 }
                 br[k] += a;
@@ -470,12 +496,12 @@ impl SnowTrain {
 
         let mut cloud = vec![0.0f32; CW * CH];
         for r in 0..CH {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
                 let q = fbm_wrap(x as f32 * 0.006, y * 0.04, 3, (CW as f32 * 0.006) as i32, 0);
                 let d = fbm_wrap(x as f32 * 0.014 + q * 2.0, y * 0.09 + q, 5, (CW as f32 * 0.014) as i32, 0);
                 cloud[r * CW + x] =
-                    smooth(0.5, 0.68, d + 0.06 * (y * 0.35).sin()) * smooth(2.0, 10.0, y) * smooth(CH as f32, 24.0, y);
+                    smooth(0.5, 0.68, d + 0.06 * (y * 0.35).sin()) * smooth(2.0, 10.0, y) * smooth(40.0, 24.0, y);
             }
         }
 
@@ -495,8 +521,8 @@ impl SnowTrain {
                 front,
                 seeds: (0..n)
                     .map(|i| SnowSeed {
-                        x0: hash(i as i32, li as i32 * 31 + 1) * W as f32,
-                        y0: hash(i as i32, li as i32 * 31 + 2) * (H as f32 + 6.0),
+                        x0: hash(i as i32, li as i32 * 31 + 1) * LOG_W,
+                        y0: hash(i as i32, li as i32 * 31 + 2) * (LOG_H + 6.0),
                         ph: hash(i as i32, li as i32 * 31 + 3) * 6.28,
                         sp: 0.6 + hash(i as i32, li as i32 * 31 + 4) * 0.8,
                     })
@@ -519,7 +545,7 @@ impl SnowTrain {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn put_flake(buf: &mut [f32], x: i32, r: i32, v: f32) {
         if r < 0 || r >= H as i32 {
             return;
@@ -540,10 +566,10 @@ impl SnowTrain {
         for l in &self.layers {
             let buf = if l.front { &mut self.front } else { &mut self.back };
             for s in &l.seeds {
-                let y = (s.y0 + l.fall * s.sp * t).rem_euclid(H as f32 + 6.0) - 3.0;
+                let y = (s.y0 + l.fall * s.sp * t).rem_euclid(LOG_H + 6.0) - 3.0;
                 let x = s.x0 - 0.4 * l.fall * s.sp * t + l.sway * (t * 0.9 * s.sp + s.ph).sin();
-                let xi = x.round() as i32;
-                let ri = y.round() as i32;
+                let xi = (x * SCALE).round() as i32;
+                let ri = (y * SCALE).round() as i32;
                 Self::put_flake(buf, xi, ri, l.v);
                 if l.big {
                     Self::put_flake(buf, xi - 1, ri, l.v * 0.45);
@@ -555,8 +581,9 @@ impl SnowTrain {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let m = self.kind[k];
                 let mut cr = self.br[k];
@@ -566,12 +593,12 @@ impl SnowTrain {
                 let mut fade = 1.0f32;
 
                 if m == SKY {
-                    let dmx = x as f32 + 0.5 - MOON_X;
+                    let dmx = px - MOON_X;
                     let dmy = y - MOON_Y;
                     let dm = dmx.hypot(dmy);
                     let mut c = 0.0f32;
                     if r < CH {
-                        let sx = x as f32 + drift;
+                        let sx = px + drift;
                         let ix_f = sx.floor();
                         let fx = sx - ix_f;
                         let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
@@ -580,7 +607,7 @@ impl SnowTrain {
                         c = self.cloud[i0] + (self.cloud[i1] - self.cloud[i0]) * fx;
                     }
                     if dm < MOON_R {
-                        let face = 0.84 + 0.16 * fbm(x as f32 * 0.45, y * 0.45, 2);
+                        let face = 0.84 + 0.16 * fbm(px * 0.45, y * 0.45, 2);
                         let a = (1.0 - c * 0.55) * smooth(MOON_R, MOON_R - 1.0, dm);
                         cr = mix(cr, 0.97 * face, a);
                         cg = mix(cg, 0.97 * face, a);
@@ -601,19 +628,19 @@ impl SnowTrain {
                         cbl = mix(cbl, 0.52 * b + 0.12, a);
                     }
                 } else if m == RIVER {
-                    let rd = (x as f32 + 0.5 - MOON_X) / 5.0;
+                    let rd = (px - MOON_X) / 5.0;
                     let road = (-rd * rd).exp();
                     let spark = if hash(x as i32 * 7 + (t * 3.0) as i32, r as i32 * 5) > 0.93 { 1.0 } else { 0.0 };
                     cr += road * (0.25 + 0.6 * spark);
                     cg += road * (0.28 + 0.6 * spark);
                     cbl += road * (0.32 + 0.6 * spark);
-                    let u = x as f32 + 0.5 - f_pos;
-                    if (x as f32) < MOUTH {
+                    let u = px - f_pos;
+                    if px < MOUTH {
                         let pane = if (u - 30.0).rem_euclid(4.0) < 2.6 { 1.0 } else { 0.25 };
                         let lit = windows(u)
                             * pane
-                            * (0.35 + 0.65 * noise(x as f32 * 0.5, y * 1.8))
-                            * smooth(river_w(x as f32 + 0.5) + 0.3, 0.5, (y - river_y(x as f32 + 0.5)).abs());
+                            * (0.35 + 0.65 * noise(px * 0.5, y * 1.8))
+                            * smooth(river_w(px) + 0.3, 0.5, (y - river_y(px)).abs());
                         cr += 0.95 * lit;
                         cg += 0.6 * lit;
                         cbl += 0.22 * lit;
@@ -624,45 +651,46 @@ impl SnowTrain {
                         cbl += lamp * 0.7;
                     }
                 } else if m == PANE {
-                    let g = 0.85 + 0.15 * (t * 2.3 + x as f32 * 1.7).sin();
+                    let g = 0.85 + 0.15 * (t * 2.3 + px * 1.7).sin();
                     cr = g;
                     cg = 0.72 * g;
                     cbl = 0.32 * g;
                 }
 
-                let u = x as f32 + 0.5 - f_pos;
-                if r >= ROOF && r < 49 && u >= 0.0 && u < LEN && (x as f32) < MOUTH && (m == SKY || m == FAR || m == MOUTH_K) {
+                let u = px - f_pos;
+                if y >= ROOF_F && y < 49.0 && u >= 0.0 && u < LEN && px < MOUTH && (m == SKY || m == FAR || m == MOUTH_K) {
+                    let ly = (y - ROOF_F).floor() as i32;
                     let mut tr = -1.0f32;
                     let mut tg = 0.0f32;
                     let mut tb = 0.0f32;
                     if u < 26.0 {
-                        let nose = (48 - r) as f32 * 0.85;
+                        let nose = (6 - ly) as f32 * 0.85;
                         if u >= nose {
-                            let s = if r == 43 { 1.25 } else { 1.0 };
+                            let s = if ly == 1 { 1.25 } else { 1.0 };
                             tr = 0.46 * s;
                             tg = 0.09 * s;
                             tb = 0.1 * s;
-                            if r == ROOF {
+                            if ly == 0 {
                                 tr = 0.66;
                                 tg = 0.73;
                                 tb = 0.9;
                             }
-                            if r >= 43 && r <= 44 && u < nose + 3.5 {
+                            if (ly == 1 || ly == 2) && u < nose + 3.5 {
                                 tr = 0.12;
                                 tg = 0.1;
                                 tb = 0.14;
                             }
-                            if r >= 43 && r <= 45 && u > 8.5 && u < 11.5 {
+                            if ly >= 1 && ly <= 3 && u > 8.5 && u < 11.5 {
                                 tr = 0.8;
                                 tg = 0.52;
                                 tb = 0.22;
                             }
-                            if r == 46 {
+                            if ly == 4 {
                                 tr = 0.62;
                                 tg = 0.56;
                                 tb = 0.5;
                             }
-                            if r == 47 && u < 1.6 {
+                            if ly == 5 && u < 1.6 {
                                 tr = 1.0;
                                 tg = 0.97;
                                 tb = 0.85;
@@ -674,12 +702,12 @@ impl SnowTrain {
                             tr = 0.42;
                             tg = 0.08;
                             tb = 0.09;
-                            if r == 43 {
+                            if ly == 1 {
                                 tr = 0.54;
                                 tg = 0.11;
                                 tb = 0.12;
                             }
-                            if r == ROOF {
+                            if ly == 0 {
                                 if c < 0.9 || c > 23.1 {
                                     tr = -1.0;
                                 } else {
@@ -687,36 +715,36 @@ impl SnowTrain {
                                     tg = 0.73;
                                     tb = 0.9;
                                 }
-                            } else if (r == 44 || r == 45) && c >= 2.0 && c < 22.0 && (c - 2.0) % 4.0 < 2.6 {
+                            } else if (ly == 2 || ly == 3) && c >= 2.0 && c < 22.0 && (c - 2.0) % 4.0 < 2.6 {
                                 let wi = ((u - 28.0) / 4.0).floor() as i32;
                                 let dim = if hash(wi, 5) < 0.12 { 0.45 } else { 1.0 };
-                                let who = if hash(wi, 6) < 0.3 && r == 45 && (c - 2.0) % 4.0 < 1.3 { 0.55 } else { 1.0 };
+                                let who = if hash(wi, 6) < 0.3 && ly == 3 && (c - 2.0) % 4.0 < 1.3 { 0.55 } else { 1.0 };
                                 let g = (0.9 + 0.1 * (t * 1.3 + wi as f32).sin()) * dim * who;
                                 tr = g;
                                 tg = 0.72 * g;
                                 tb = 0.34 * g;
-                            } else if r == 46 {
+                            } else if ly == 4 {
                                 tr = 0.62;
                                 tg = 0.56;
                                 tb = 0.5;
-                            } else if r >= 47 {
+                            } else if ly >= 5 {
                                 tr = 0.24;
                                 tg = 0.05;
                                 tb = 0.07;
                             }
-                            if u > LEN - 1.5 && r == 47 {
+                            if u > LEN - 1.5 && ly == 5 {
                                 tr = 1.0;
                                 tg = 0.25;
                                 tb = 0.2;
                             }
-                        } else if r == 46 || r == 47 {
+                        } else if ly == 4 || ly == 5 {
                             tr = 0.04;
                             tg = 0.04;
                             tb = 0.06;
                         }
                     }
                     if tr >= 0.0 {
-                        let dark = if m == MOUTH_K || x > 176 { 0.35 } else { 1.0 };
+                        let dark = if m == MOUTH_K || px > 176.0 { 0.35 } else { 1.0 };
                         cr = tr * dark;
                         cg = tg * dark;
                         cbl = tb * dark;
@@ -725,9 +753,9 @@ impl SnowTrain {
                 }
 
                 let mut beam = 0.0f32;
-                if f_pos < MOUTH + 30.0 && r > 28 && r < 66 && m != FRONT && !(m == STONE && x >= 174) {
+                if f_pos < MOUTH + 30.0 && y > 28.0 && y < 66.0 && m != FRONT && !(m == STONE && px >= 174.0) {
                     let lx = f_pos.min(176.0);
-                    let a = lx - (x as f32 + 0.5);
+                    let a = lx - px;
                     if a > 0.0 {
                         let sp = 0.8 + a * 0.2;
                         let py = y - LAMP_Y - 0.5 - a * 0.03;
@@ -735,7 +763,7 @@ impl SnowTrain {
                         let p2 = py / (sp * 2.6);
                         beam = (-a / 60.0).exp() * ((-p1 * p1).exp() + 0.18 * (-p2 * p2).exp()) * (1.0 - (-a / 2.0).exp());
                     }
-                    let dx = x as f32 + 0.5 - f_pos;
+                    let dx = px - f_pos;
                     let dy = y - LAMP_Y - 0.5;
                     let d = dx.hypot(dy);
                     let glow = if f_pos < 177.0 {
@@ -750,14 +778,14 @@ impl SnowTrain {
                 }
 
                 let mut spill = 0.0f32;
-                if r > 34 && r < 52 && (x as f32) < MOUTH {
+                if y > 34.0 && y < 52.0 && px < MOUTH {
                     let wu = windows(u) + 0.5 * (windows(u - 2.0) + windows(u + 2.0));
                     if wu > 0.0 {
                         spill = wu
-                            * if r == 49 {
+                            * if y >= 49.0 && y < 50.0 {
                                 0.35
-                            } else if r < ROOF {
-                                (-(ROOF as f32 - r as f32) / 2.2).exp() * 0.12
+                            } else if y < ROOF_F {
+                                (-(ROOF_F - y) / 2.2).exp() * 0.12
                             } else {
                                 0.0
                             };
@@ -767,7 +795,7 @@ impl SnowTrain {
                     }
                 }
 
-                if x > 70 && x < 152 && r > 24 && r < 80 {
+                if px > 70.0 && px < 152.0 && y > 24.0 && y < 80.0 {
                     let mut s = 0.0f32;
                     for &(sx, sy) in &self.chimneys {
                         let up = sy - y;
@@ -777,8 +805,8 @@ impl SnowTrain {
                         let cx = sx - up * 0.3 - up * up * 0.012
                             + 2.4 * (noise(up * 0.15 - t * 0.6, sx) - 0.5) * (up / 6.0).min(1.0);
                         let wd = 0.9 + up * 0.2;
-                        let n = 0.45 + 0.55 * noise(x as f32 * 0.22 + t * 0.4, y * 0.3 + t * 0.9);
-                        let dxw = (x as f32 + 0.5 - cx) / wd;
+                        let n = 0.45 + 0.55 * noise(px * 0.22 + t * 0.4, y * 0.3 + t * 0.9);
+                        let dxw = (px - cx) / wd;
                         s += (-dxw * dxw).exp() * (-up / 13.0).exp() * n;
                     }
                     if s > 0.01 {
@@ -800,8 +828,8 @@ impl SnowTrain {
                     cbl += flake * (0.82 + hot * 0.6);
                 }
 
-                if r > 92 {
-                    fade = smooth(H as f32 + 2.0, H as f32 - 8.0, y);
+                if y > 92.0 {
+                    fade = smooth(LOG_H + 2.0, LOG_H - 8.0, y);
                 }
                 write_halftone(cells, &mut self.lut, k, r, x, cr, cg, cbl, floor, fade, false);
             }

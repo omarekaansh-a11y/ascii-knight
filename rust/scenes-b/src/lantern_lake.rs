@@ -1,9 +1,11 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S,
+    N, SCALE, W,
 };
 
-const WL: usize = 64;
-const S: usize = WL * W;
+const WL: f32 = 64.0;
+const WL_R: usize = 96;
+const S: usize = WL_R * W;
 const SRC: f32 = 100.0;
 const BX: f32 = 108.5;
 const BW: f32 = 90.0;
@@ -147,9 +149,9 @@ fn inside(u: f32, v: f32) -> bool {
     u <= hw && u >= -hw
 }
 
-#[inline]
+#[inline(always)]
 fn dome_at(x: f32, y: f32) -> f32 {
-    let up = (WL as f32 - 6.0 - y).max(0.0);
+    let up = (WL - 6.0 - y).max(0.0);
     let dx = (x - SRC - 0.3 * up) / (44.0 + up);
     (-dx * dx).exp() * (0.6 * (-up / 14.0).exp() + 0.4 * (-up / 40.0).exp())
 }
@@ -199,30 +201,30 @@ impl LanternLake {
         let mut front_x = [0.0f32; W];
         let mut far_top = [0.0f32; W];
         for x in 0..W {
-            let xf = x as f32 + 0.5;
+            let xf = (x as f32 + 0.5) * INV_S;
             let (hb, pb) = range_at(xf, &PEAKS, 3.1, 4.0);
             let (hf, pf) = range_at(xf, &SHOULDERS, 7.7, 3.0);
             let (hd, _) = range_at(xf, &DISTANT, 11.3, 2.2);
-            back_top[x] = WL as f32 - hb.max(0.0);
+            back_top[x] = WL - hb.max(0.0);
             back_x[x] = pb;
-            front_top[x] = WL as f32 - hf.max(0.0);
+            front_top[x] = WL - hf.max(0.0);
             front_x[x] = pf;
-            far_top[x] = WL as f32 - hd.max(0.0);
+            far_top[x] = WL - hd.max(0.0);
         }
 
         let slope = |sr: &mut [f32], sg: &mut [f32], sb: &mut [f32], k: usize, x: usize, y: f32, top: f32, px: f32, haze: f32, relief: f32, edge: f32, warm: f32| -> f32 {
-            let xc = x as f32 + 0.5;
+            let xc = (x as f32 + 0.5) * INV_S;
             let depth = y - top;
             let inward = if px < SRC { 1.0 } else { -1.0 };
             let ridge = px + (depth + 1.0) * 0.6 * (noise_p(y * 0.1, px, 0) - 0.5);
             let face = smooth(-4.0, 4.0, (xc - ridge) * inward);
             let sgn = if xc - px >= 0.0 { 1.0 } else { -1.0 };
-            let u = x as f32 + depth * 0.45 * sgn;
+            let u = xc + depth * 0.45 * sgn;
             let rib = |q: f32| fbm_p(q * 0.13, px * 0.37, 3, 0.0);
             let grad = (rib(u + 1.0) - rib(u - 1.0)) * 7.0 * inward;
             let lit = clamp01(0.3 + 0.5 * face + grad * 0.5);
-            let tex = 0.8 + 0.4 * fbm_p(x as f32 * 0.35, y * 0.35, 2, 0.0);
-            let w = lit * (-((xc - SRC) / 70.0).powi(2)).exp() * (0.4 + 0.6 * smooth(top + 2.0, WL as f32, y)) * 0.9;
+            let tex = 0.8 + 0.4 * fbm_p(xc * 0.35, y * 0.35, 2, 0.0);
+            let w = lit * (-((xc - SRC) / 70.0).powi(2)).exp() * (0.4 + 0.6 * smooth(top + 2.0, WL, y)) * 0.9;
             let b = (haze + relief * lit * lit) * tex + 0.16 * w;
             let rim = smooth(1.8, 0.3, depth) * edge;
             let sky = dome_at(xc, top - 1.0);
@@ -232,11 +234,11 @@ impl LanternLake {
             w
         };
 
-        for r in 0..WL {
+        for r in 0..WL_R {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 if y >= front_top[x] {
                     mat[k] = PEAK;
                     slope(&mut sr, &mut sg, &mut sb, k, x, y, front_top[x], front_x[x], 0.05, 0.06, 0.3, 1.0);
@@ -247,15 +249,15 @@ impl LanternLake {
                     }
                 } else if y >= far_top[x] {
                     mat[k] = FAR;
-                    let tex = fbm_p(x as f32 * 0.2, y * 0.3, 3, 0.0);
+                    let tex = fbm_p(xc * 0.2, y * 0.3, 3, 0.0);
                     let w = dome_at(xc, y);
                     let b = 0.06 + 0.04 * tex + 0.3 * w + 0.7 * w.powi(3);
                     sr[k] = b * hue_at(w, 0);
                     sg[k] = b * hue_at(w, 1);
                     sb[k] = b * hue_at(w, 2);
                 } else {
-                    let v = (y / WL as f32).powf(1.5);
-                    let hz = 0.85 + 0.3 * fbm_p(x as f32 * 0.04, r as f32 * 0.07, 3, 0.0);
+                    let v = (y / WL).powf(1.5);
+                    let hz = 0.85 + 0.3 * fbm_p(xc * 0.04, y * 0.07, 3, 0.0);
                     let w = dome_at(xc, y);
                     let b = (0.18 + 0.32 * v) * hz + 0.5 * w;
                     sr[k] = b * hue_at(w, 0);
@@ -266,35 +268,36 @@ impl LanternLake {
             }
         }
 
-        let scrub = |x: f32| WL as f32 - 2.4 - 1.4 * fbm_p(x * 0.15, 5.5, 3, 0.0);
-        for r in 0..WL {
+        let scrub = |x: f32| WL - 2.4 - 1.4 * fbm_p(x * 0.15, 5.5, 3, 0.0);
+        for r in 0..WL_R {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
-                if r as f32 + 0.5 >= scrub(x as f32 + 0.5) {
+                if y >= scrub((x as f32 + 0.5) * INV_S) {
                     mat[r * W + x] = TREE;
                 }
             }
         }
         let mut spruce = |tx: f32, th: f32, tw: f32, tb: f32| {
-            let r_start = (tb - th).floor().max(0.0) as usize;
-            for r in r_start..WL {
-                let y = r as f32 + 0.5;
+            let r_start = ((tb - th) * SCALE).floor().max(0.0) as usize;
+            for r in r_start..WL_R {
+                let y = (r as f32 + 0.5) * INV_S;
                 let dy = y - (tb - th);
                 if dy < 0.0 || y >= tb + 0.5 {
                     continue;
                 }
                 let tier = (dy + th * 0.3) / 1.6;
                 let w = (dy / th) * tw * (0.7 + 0.45 * (tier - tier.floor())) + 0.3;
-                let x_start = (tx - tw - 1.0).floor().max(0.0) as usize;
-                let x_end = (tx + tw + 1.0).min((W - 1) as f32) as usize;
+                let x_start = ((tx - tw - 1.0) * SCALE).floor().max(0.0) as usize;
+                let x_end = ((tx + tw + 1.0) * SCALE).ceil().min((W - 1) as f32) as usize;
                 for x in x_start..=x_end {
-                    if (x as f32 + 0.5 - tx).abs() <= w {
+                    if ((x as f32 + 0.5) * INV_S - tx).abs() <= w {
                         mat[r * W + x] = TREE;
                     }
                 }
             }
         };
         let mut x = -2.0f32;
-        while x < W as f32 + 2.0 {
+        while x < 202.0 {
             let h = hash((x * 7.0).floor() as i32, 21);
             let clearing = smooth(22.0, 0.0, (x - SRC).abs());
             let th = (2.6 + 4.4 * hash((x * 3.0).floor() as i32, 5).powf(1.2)) * (1.0 - 0.3 * clearing);
@@ -319,7 +322,7 @@ impl LanternLake {
             } else {
                 0.0
             };
-            let g = edge * dome_at(x as f32 + 0.5, r as f32 + 0.5) * 0.45;
+            let g = edge * dome_at((x as f32 + 0.5) * INV_S, (r as f32 + 0.5) * INV_S) * 0.45;
             sr[k] += g;
             sg[k] += g * 0.5;
             sb[k] += g * 0.18;
@@ -328,7 +331,7 @@ impl LanternLake {
         let mut floor_s = vec![0.0f32; S];
         for k in 0..S {
             floor_s[k] = if mat[k] == AIR {
-                0.04 + 0.08 * (k / W) as f32 / WL as f32
+                0.04 + 0.08 * (k / W) as f32 / WL_R as f32
             } else if mat[k] == FAR || mat[k] == BACK {
                 0.03
             } else {
@@ -340,8 +343,8 @@ impl LanternLake {
         let mut sx = SRC - 24.0;
         for i in 0..8 {
             shore_lights.push((
-                sx.round() as usize,
-                WL - 1 - if hash(i, 62) > 0.6 { 1 } else { 0 },
+                (sx * SCALE).round() as usize,
+                WL_R - 1 - if hash(i, 62) > 0.6 { 1 } else { 0 },
                 hash(i, 63) * 6.28,
             ));
             sx += 2.0 + 9.0 * hash(i, 61).powi(2);
@@ -359,7 +362,7 @@ impl LanternLake {
         }
 
         let mut gap = vec![0u8; H];
-        for r in WL..H {
+        for r in WL_R..H {
             if hash(r as i32, 404) < 0.3 {
                 gap[r] = 1;
             }
@@ -375,7 +378,7 @@ impl LanternLake {
             };
             let v = 0.3 + 0.62 * s;
             let out = near && hash(i, 12) < 0.7;
-            let climb = if out { WL as f32 + 3.0 * s + 4.0 } else { 12.0 + 46.0 * hash(i, 13).powf(0.8) };
+            let climb = if out { WL + 3.0 * s + 4.0 } else { 12.0 + 46.0 * hash(i, 13).powf(0.8) };
             shore.push(Flight {
                 i,
                 s,
@@ -401,7 +404,7 @@ impl LanternLake {
         let mut close = Vec::with_capacity(11);
         for (i, &[s, x, y]) in NEAR_DATA.iter().enumerate() {
             let v = 0.35 + 0.42 * s;
-            let path = H as f32 + 5.0 * s;
+            let path = 100.0 + 5.0 * s;
             let life = (path / v) * (1.08 + 0.3 * hash(i as i32, 41));
             close.push(CloseLantern {
                 i: i as i32,
@@ -410,7 +413,7 @@ impl LanternLake {
                 x,
                 path,
                 life,
-                off: (H as f32 + 2.5 * s - y) / v / life,
+                off: (100.0 + 2.5 * s - y) / v / life,
                 wd: s * 0.05,
                 sw: 0.35 * s,
                 sf: 0.2 + 0.2 * hash(i as i32, 42),
@@ -418,14 +421,14 @@ impl LanternLake {
             });
         }
 
-        let box_x = (BX - 13.0 * SC).floor() as i32;
-        let box_r = BW as i32 - (16.0 * SC).ceil() as i32;
-        let box_w = (27.0 * SC).ceil() as usize;
-        let box_h = (16.0 * SC).ceil() as usize + 2;
+        let box_x = ((BX - 13.0 * SC) * SCALE).floor() as i32;
+        let box_r = (BW * SCALE) as i32 - (16.0 * SC * SCALE).ceil() as i32;
+        let box_w = (27.0 * SC * SCALE).ceil() as usize;
+        let box_h = (16.0 * SC * SCALE).ceil() as usize + 2;
         let mut hulls = vec![0u8; box_w * box_h];
         for j in 0..box_h {
             for i in 0..box_w {
-                if hull_fn((box_x as f32 + i as f32 + 0.5 - BX) / SC, (BW - (box_r as f32 + j as f32 + 0.5)) / SC) {
+                if hull_fn(((box_x as f32 + i as f32 + 0.5) * INV_S - BX) / SC, (BW - (box_r as f32 + j as f32 + 0.5) * INV_S) / SC) {
                     hulls[j * box_w + i] = 1;
                 }
             }
@@ -440,8 +443,8 @@ impl LanternLake {
         let mut road_x = vec![0.0f32; H];
         let mut road_w = vec![0.0f32; H];
         let mut road_a = vec![0.0f32; H];
-        for r in WL..H {
-            let dw = r as f32 + 0.5 - WL as f32;
+        for r in WL_R..H {
+            let dw = (r as f32 + 0.5) * INV_S - WL;
             road_x[r] = SRC + 4.0 + dw * 0.12;
             road_w[r] = 7.0 + dw * 0.9;
             road_a[r] = 0.9 * smooth(3.0, 16.0, dw) * (-dw / 60.0).exp();
@@ -490,8 +493,8 @@ impl LanternLake {
 
     fn draw_lantern(&mut self, cx: f32, cy: f32, h: f32, intensity: f32, a: f32, limit: usize, use_hide: bool) {
         if h < 1.4 {
-            let x = cx.floor() as i32;
-            let r = cy.floor() as i32;
+            let x = (cx * SCALE).floor() as i32;
+            let r = (cy * SCALE).floor() as i32;
             if x < 0 || x >= W as i32 || r < 0 || r >= limit as i32 {
                 return;
             }
@@ -504,13 +507,13 @@ impl LanternLake {
             return;
         }
         if h < 2.6 {
-            let x = cx.floor() as i32;
-            let top = cy - 1.0;
+            let x = (cx * SCALE).floor() as i32;
+            let top = (cy - 1.0) * SCALE;
             let r0 = top.floor() as i32;
             if x < 0 || x >= W as i32 {
                 return;
             }
-            for r in r0..=(r0 + 2) {
+            for r in r0..=(r0 + 3) {
                 if r < 0 || r >= limit as i32 {
                     continue;
                 }
@@ -519,21 +522,21 @@ impl LanternLake {
                     continue;
                 }
                 let rf = r as f32;
-                let up = ((rf + 1.0).min(top + 1.0) - rf.max(top)).max(0.0);
-                let dn = ((rf + 1.0).min(top + 2.0) - rf.max(top + 1.0)).max(0.0);
+                let up = ((rf + 1.0).min(top + 1.5) - rf.max(top)).max(0.0);
+                let dn = ((rf + 1.0).min(top + 3.0) - rf.max(top + 1.5)).max(0.0);
                 if up + dn < 0.02 {
                     continue;
                 }
                 let q = intensity * (0.8 * up + 1.1 * dn) / (up + dn);
-                self.paint(k, q, q * (0.34 + 0.36 * q), q * (0.06 + 0.2 * q * q), a * (up + dn));
+                self.paint(k, q, q * (0.34 + 0.36 * q), q * (0.06 + 0.2 * q * q), a * (up + dn).min(1.0));
             }
             return;
         }
         let top = cy - h / 2.0;
-        let x0 = (cx - 0.36 * h).floor().max(0.0) as usize;
-        let x1 = (cx + 0.36 * h).floor().min((W - 1) as f32) as usize;
-        let r0 = top.floor().max(0.0) as usize;
-        let r1 = (top + h).floor().min((limit - 1) as f32) as usize;
+        let x0 = ((cx - 0.36 * h) * SCALE).floor().max(0.0) as usize;
+        let x1 = ((cx + 0.36 * h) * SCALE).floor().min((W - 1) as f32) as usize;
+        let r0 = (top * SCALE).floor().max(0.0) as usize;
+        let r1 = ((top + h) * SCALE).floor().min((limit - 1) as f32) as usize;
         for r in r0..=r1 {
             for x in x0..=x1 {
                 let k = r * W + x;
@@ -544,8 +547,8 @@ impl LanternLake {
                 for sy in 0..3 {
                     for sx in 0..3 {
                         if inside(
-                            (x as f32 + (sx as f32 + 0.5) / 3.0 - cx) / h,
-                            (r as f32 + (sy as f32 + 0.5) / 3.0 - top) / h,
+                            ((x as f32 + (sx as f32 + 0.5) / 3.0) * INV_S - cx) / h,
+                            ((r as f32 + (sy as f32 + 0.5) / 3.0) * INV_S - top) / h,
                         ) {
                             cov += 1;
                         }
@@ -554,8 +557,8 @@ impl LanternLake {
                 if cov == 0 {
                     continue;
                 }
-                let u = (x as f32 + 0.5 - cx) / h;
-                let v = clamp01((r as f32 + 0.5 - top) / h);
+                let u = ((x as f32 + 0.5) * INV_S - cx) / h;
+                let v = clamp01(((r as f32 + 0.5) * INV_S - top) / h);
                 let xn = (u.abs() / (0.34 - 0.08 * v)).min(1.0);
                 let q = intensity * (1.0 - 0.3 * xn * xn) * (0.78 + 0.42 * v);
                 let fl = (-((u / 0.13).powi(2) + ((v - 0.9) / 0.1).powi(2))).exp() * intensity;
@@ -573,14 +576,14 @@ impl LanternLake {
     fn draw_halo(&mut self, cx: f32, cy: f32, h: f32, g: f32, limit: usize) {
         let e = 0.4 + 0.32 * h;
         let reach = (e * 4.0).ceil();
-        let r0 = (cy - reach).floor().max(0.0) as usize;
-        let r1 = (cy + reach).floor().min((limit - 1) as f32) as usize;
-        let x0 = (cx - reach).floor().max(0.0) as usize;
-        let x1 = (cx + reach).floor().min((W - 1) as f32) as usize;
+        let r0 = ((cy - reach) * SCALE).floor().max(0.0) as usize;
+        let r1 = ((cy + reach) * SCALE).floor().min((limit - 1) as f32) as usize;
+        let x0 = ((cx - reach) * SCALE).floor().max(0.0) as usize;
+        let x1 = ((cx + reach) * SCALE).floor().min((W - 1) as f32) as usize;
         for r in r0..=r1 {
-            let dy = r as f32 + 0.5 - cy;
+            let dy = (r as f32 + 0.5) * INV_S - cy;
             for x in x0..=x1 {
-                let dx = x as f32 + 0.5 - cx;
+                let dx = (x as f32 + 0.5) * INV_S - cx;
                 let d = ((dx * dx + dy * dy).sqrt() - 0.3 * h).max(0.0);
                 let q = g * ((-d / e).exp() + 0.25 * (-d / (e * 2.5)).exp());
                 let k = r * W + x;
@@ -602,7 +605,7 @@ impl LanternLake {
                 let q = j * self.box_w + i;
                 self.shape[q] = if self.hulls[q] != 0 {
                     1
-                } else if body_fn((self.box_x as f32 + i as f32 + 0.5 - FX) / SC, (BW - (self.box_r as f32 + j as f32 + 0.5)) / SC, &arms) {
+                } else if body_fn(((self.box_x as f32 + i as f32 + 0.5) * INV_S - FX) / SC, (BW - (self.box_r as f32 + j as f32 + 0.5) * INV_S) / SC, &arms) {
                     2
                 } else {
                     0
@@ -639,7 +642,7 @@ impl LanternLake {
             let climb = f_v * a;
             let lean = climb * f_wd + climb * climb * 0.004;
             let cx = sx + lean + f_sw * ((a * f_sf + f_ph).sin() - f_ph.sin());
-            let cy = WL as f32 + f_s * 0.5 + 0.6 - f_v * a;
+            let cy = WL + f_s * 0.5 + 0.6 - f_v * a;
             if cy < -2.0 * f_s - 2.0 {
                 continue;
             }
@@ -654,9 +657,9 @@ impl LanternLake {
                 continue;
             }
             if f_s >= 1.4 {
-                self.draw_halo(cx, cy, f_s, 0.07 * intensity * alpha * smooth(0.0, 2.0, a), WL);
+                self.draw_halo(cx, cy, f_s, 0.07 * intensity * alpha * smooth(0.0, 2.0, a), WL_R);
             }
-            self.draw_lantern(cx, cy, f_s, intensity, alpha, WL, true);
+            self.draw_lantern(cx, cy, f_s, intensity, alpha, WL_R, true);
         }
 
         for &(x, r, ph) in &self.shore_lights {
@@ -668,23 +671,23 @@ impl LanternLake {
             self.fl_buf[k] = 0.2;
         }
 
-        for r in WL..H {
-            let y = r as f32 + 0.5;
-            let dw = y - WL as f32;
-            let deep = mix(1.0, 0.65, dw / (H - WL) as f32);
-            let ry = (WL as i32 - 1) - (r - WL) as i32;
+        for r in WL_R..H {
+            let y = (r as f32 + 0.5) * INV_S;
+            let dw = y - WL;
+            let deep = mix(1.0, 0.65, dw / (100.0 - WL));
+            let ry = (WL_R as i32 - 1) - (r - WL_R) as i32;
             let r0 = ry.max(0) as usize * W;
             let r1 = (ry - 1).max(0) as usize * W;
             let r2 = (ry - 2).max(0) as usize * W;
-            let fade = smooth(H as f32 + 4.0, H as f32 - 7.0, y);
+            let fade = smooth(104.0, 93.0, y);
             let rx = self.road_x[r];
             let rw = self.road_w[r];
             let ra = self.road_a[r];
             for x in 0..W {
                 let k = r * W + x;
-                let xf = x as f32;
-                let wave = noise_p(xf * 0.04 + t * 0.05, r as f32 * 0.55 - t * 0.35, 0);
-                let sx = xf + (0.45 + dw * 0.075) * (r as f32 * 1.3 + t * 1.6 + wave * 4.0).sin();
+                let xf = (x as f32 + 0.5) * INV_S;
+                let wave = noise_p(xf * 0.04 + t * 0.05, y * 0.55 - t * 0.35, 0);
+                let sx = (xf + (0.45 + dw * 0.075) * (y * 1.3 + t * 1.6 + wave * 4.0).sin()) * SCALE - 0.5;
                 let ixf = sx.floor();
                 let fx = sx - ixf;
                 let ix = (ixf as i32).clamp(0, W as i32 - 2) as usize;
@@ -692,7 +695,7 @@ impl LanternLake {
                 let a1 = r1 + ix;
                 let a2 = r2 + ix;
                 let sky = self.mat[a0] != TREE;
-                let streak = smooth(0.25, 0.75, noise_p(xf * 0.035 + t * 0.04, r as f32 * 0.75 - t * 0.3, 0));
+                let streak = smooth(0.25, 0.75, noise_p(xf * 0.035 + t * 0.04, y * 0.75 - t * 0.3, 0));
                 let mut kr = 0.9 * (0.5 + 0.5 * streak) * (0.85 + 0.25 * wave) * deep;
                 if self.gap[r] != 0 && wave < 0.45 {
                     kr *= 0.2;
@@ -703,14 +706,14 @@ impl LanternLake {
                 let mut cb = ((self.b_buf[a0] * gx + self.b_buf[a0 + 1] * fx) * 0.5 + (self.b_buf[a1] * gx + self.b_buf[a1 + 1] * fx) * 0.3 + (self.b_buf[a2] * gx + self.b_buf[a2 + 1] * fx) * 0.2) * kr + 0.028;
 
                 let mut g = 0.0f32;
-                let qx = (xf + 0.5 - rx) / rw;
+                let qx = (xf - rx) / rw;
                 if qx > -2.2 && qx < 2.2 {
-                    let dash = smooth(0.42, 0.72, noise_p(xf * 0.11 + t * 0.1, r as f32 * 0.9 - t * 0.55, 0));
+                    let dash = smooth(0.42, 0.72, noise_p(xf * 0.11 + t * 0.1, y * 0.9 - t * 0.55, 0));
                     g = ra * (-qx * qx).exp() * (0.3 + 0.7 * dash) * if self.gap[r] != 0 { 0.55 } else { 1.0 };
                 }
                 if dw < 10.0 {
                     for &(lx, _, ph) in &self.shore_lights {
-                        let d = xf - lx as f32;
+                        let d = xf - (lx as f32 + 0.5) * INV_S;
                         if d > 3.0 || d < -3.0 {
                             continue;
                         }
@@ -724,7 +727,7 @@ impl LanternLake {
                     cb = cb * keep + g * 0.2;
                 }
                 if g < 0.2 {
-                    let sheen = smooth(0.6, 0.85, noise_p(xf * 0.07 + t * 0.03, r as f32 * 1.1 - t * 0.25, 0)) * 0.12 * (1.0 - g * 5.0) * deep;
+                    let sheen = smooth(0.6, 0.85, noise_p(xf * 0.07 + t * 0.03, y * 1.1 - t * 0.25, 0)) * 0.12 * (1.0 - g * 5.0) * deep;
                     cr += sheen * 0.3;
                     cg += sheen * 0.48;
                     cb += sheen;
@@ -807,22 +810,23 @@ impl LanternLake {
             if q < 0.003 {
                 continue;
             }
-            let r_start = (BW - 9.0 * SC).floor().max(0.0) as usize;
-            let x_start = (lx - 34.0 * sz).floor().max(0.0) as usize;
-            let x_end = (lx + 34.0 * sz).min(W as f32) as usize;
+            let r_start = ((BW - 9.0 * SC) * SCALE).floor().max(0.0) as usize;
+            let x_start = ((lx - 34.0 * sz) * SCALE).floor().max(0.0) as usize;
+            let x_end = ((lx + 34.0 * sz) * SCALE).ceil().min(W as f32) as usize;
             for r in r_start..H {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let dw = y - BW;
                 for x in x_start..x_end {
                     let k = r * W + x;
-                    let dx = x as f32 + 0.5 - lx;
+                    let xf = (x as f32 + 0.5) * INV_S;
+                    let dx = xf - lx;
                     let dy_div = if dw < 0.0 { 2.6 } else { 3.6 } * SC * sz;
                     let mut g = (-((dx / (16.0 * SC * 0.8 * sz)).powi(2) + (dw / dy_div).powi(2)).sqrt()).exp() * 0.5;
                     if dw > -1.0 {
                         let w = (1.4 + 0.2 * dw.max(0.0)) * (0.5 + 0.5 * sz);
                         g += (-(dx / w).powi(2)).exp()
                             * (-dw.max(0.0) / (16.0 * sz)).exp()
-                            * smooth(0.4, 0.72, noise_p(x as f32 * 0.45 + 3.0, y * 1.2 - t * 1.3, 0))
+                            * smooth(0.4, 0.72, noise_p(xf * 0.45 + 3.0, y * 1.2 - t * 1.3, 0))
                             * 1.1;
                     }
                     g *= q;
@@ -859,8 +863,8 @@ impl LanternLake {
                     if lq < 0.003 {
                         continue;
                     }
-                    let dx = lx - (x as f32 + 0.5);
-                    let dy = ly - (r as f32 + 0.5);
+                    let dx = lx - (x as f32 + 0.5) * INV_S;
+                    let dy = ly - (r as f32 + 0.5) * INV_S;
                     let d = (dx * dx + dy * dy).sqrt().max(1.0);
                     if m == 2 {
                         let ni = i as i32 + (dx / d).round() as i32;
@@ -910,7 +914,7 @@ impl LanternLake {
                 }
             }
             let cx = x0 + c_wd * a + c_sw * ((a * c_sf + c_ph).sin() - c_ph.sin());
-            let cy = H as f32 + 2.5 * c_s - c_v * a;
+            let cy = 100.0 + 2.5 * c_s - c_v * a;
             let intensity = 1.15 + 0.05 * (t * 3.3 + c_ph).sin() + 0.03 * (t * 8.1 + c_i as f32).sin();
             self.draw_halo(cx, cy, c_s, 0.1 * intensity, H);
             self.draw_lantern(cx, cy, c_s, intensity, 1.0, H, false);

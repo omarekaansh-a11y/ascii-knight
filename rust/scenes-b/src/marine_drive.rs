@@ -1,9 +1,10 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S,
+    N, SCALE, W,
 };
 
 const HZ: f32 = 40.0;
-const HZ_U: usize = 40;
+const HZ_U: usize = 60;
 const TIP: f32 = 176.0;
 const MOON_X: f32 = 189.0;
 const MOON_Y: f32 = 13.0;
@@ -11,7 +12,7 @@ const MOON_R: f32 = 4.5;
 const MARIA: [[f32; 3]; 3] = [[-1.4, -1.2, 1.6], [1.3, 0.8, 1.4], [-0.6, 2.0, 1.1]];
 const SODIUM: [f32; 3] = [1.0, 0.56, 0.18];
 const FLICK: usize = 6;
-const CW: usize = 800;
+const CW: usize = 1200;
 
 const SKY: u8 = 0;
 const WATER: u8 = 1;
@@ -170,8 +171,9 @@ impl MarineDrive {
         let mut col_u = [0.0f32; W];
         let mut bld_at = [-1i16; W];
         for x in 0..W {
-            col_u[x] = u_of(x as f32 + 0.5);
-            if x as f32 + 0.5 > TIP {
+            let xc = (x as f32 + 0.5) * INV_S;
+            col_u[x] = u_of(xc);
+            if xc > TIP {
                 continue;
             }
             for (i, b) in blds.iter().enumerate() {
@@ -199,10 +201,10 @@ impl MarineDrive {
         let mut beacons = Vec::new();
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
-                let y = r as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 if y >= sea_top(xc) {
                     mat[k] = WATER;
                     continue;
@@ -213,8 +215,8 @@ impl MarineDrive {
                 let mut cb = 0.0f32;
                 let mut fl = 0.15f32;
 
-                let blk = ((x as f32 + 40.0 * fbm_p(x as f32 * 0.02, 5.0, 2, 0.0)) / 3.0).floor() as i32;
-                let far_top = HZ - 0.4 - (0.4 + 5.0 * hash(blk, 7).powi(3)) * (0.5 + 0.5 * fbm_p(x as f32 * 0.05, 2.0, 2, 0.0));
+                let blk = ((xc + 40.0 * fbm_p(xc * 0.02, 5.0, 2, 0.0)) / 3.0).floor() as i32;
+                let far_top = HZ - 0.4 - (0.4 + 5.0 * hash(blk, 7).powi(3)) * (0.5 + 0.5 * fbm_p(xc * 0.05, 2.0, 2, 0.0));
                 if xc < TIP + 7.0 && y >= far_top {
                     m = FAR;
                     let g = glow_f(xc, HZ - 2.0);
@@ -249,16 +251,16 @@ impl MarineDrive {
                     cr += g * 0.42;
                     cg += g * 0.21;
                     cb += g * 0.1;
-                    let fr = r as i32 - top as i32;
+                    let fr = (y - top).floor() as i32;
                     if fr == 0 {
                         cr += 0.08;
                         cg += 0.1;
                         cb += 0.16;
                     } else if fr > 0 && fr % 2 == 1 && dx.abs() < hw - 0.5 {
                         let seg = ((xc - tx + hw) / 3.0).floor() as i32;
-                        let h = hash(ti as i32 * 17 + seg, r as i32 * 13 + 3);
+                        let h = hash(ti as i32 * 17 + seg, (y.floor() as i32) * 13 + 3);
                         if h < 0.5 {
-                            let v = 0.4 + 0.3 * hash(ti as i32 * 7 + seg, r as i32);
+                            let v = 0.4 + 0.3 * hash(ti as i32 * 7 + seg, y.floor() as i32);
                             let cool = if warm { h < 0.1 } else { h > 0.1 };
                             cr += v * if cool { 0.72 } else { 1.0 };
                             cg += v * if cool { 0.84 } else { 0.72 };
@@ -378,7 +380,7 @@ impl MarineDrive {
                     let v = y / HZ;
                     let g = glow_f(xc, y) * (1.0 + 0.6 * smooth(84.0, 98.0, xc) * smooth(186.0, 174.0, xc))
                         + 0.2 * (-(HZ - y).max(0.0) / 14.0).exp() * smooth(84.0, 104.0, xc) * smooth(188.0, 172.0, xc);
-                    let veil = 0.88 + 0.24 * fbm_p(x as f32 * 0.05, r as f32 * 0.08, 3, 0.0);
+                    let veil = 0.88 + 0.24 * fbm_p(xc * 0.05, y * 0.08, 3, 0.0);
                     let vv = v.powf(1.4);
                     cr = (0.03 + 0.07 * vv) * veil + g * 0.42;
                     cg = (0.05 + 0.12 * vv) * veil + g * 0.22;
@@ -400,7 +402,7 @@ impl MarineDrive {
                     cg -= ring;
                     cb -= ring * 0.8;
                     if dm < MOON_R {
-                        let mut face = 0.9 + 0.1 * fbm_p(x as f32 * 0.6, r as f32 * 0.6, 2, 0.0);
+                        let mut face = 0.9 + 0.1 * fbm_p(xc * 0.6, y * 0.6, 2, 0.0);
                         for &[mx, my, mr] in &MARIA {
                             let d2 = ((dmx - mx).powi(2) + (dmy - my).powi(2)) / (mr * mr);
                             if d2 < 1.0 {
@@ -427,14 +429,16 @@ impl MarineDrive {
             (187, 37, 1.0, 0.8, 0.5), (189, 36, 1.0, 0.82, 0.5), (191, 36, 1.0, 0.8, 0.5),
             (197, 36, 1.0, 1.0, 1.0), (196, 38, 1.0, 0.78, 0.45), (199, 38, 0.95, 0.22, 0.18),
         ];
-        for r in 34..40 {
-            for x in 180..W {
-                let is_hull = (r >= 38 && (182..=192).contains(&x))
-                    || (r == 37 && (183..=192).contains(&x))
-                    || ((35..=36).contains(&r) && (189..=191).contains(&x))
-                    || ((35..=36).contains(&r) && x == 184)
-                    || (r >= 38 && (195..=199).contains(&x))
-                    || (r == 37 && (196..=197).contains(&x));
+        for r in (34.0 * SCALE) as usize..(40.0 * SCALE) as usize {
+            let yr = (r as f32 + 0.5) * INV_S;
+            for x in (180.0 * SCALE) as usize..W {
+                let xr = (x as f32 + 0.5) * INV_S;
+                let is_hull = (yr >= 38.0 && xr >= 182.0 && xr < 193.0)
+                    || (yr >= 37.0 && yr < 38.0 && xr >= 183.0 && xr < 193.0)
+                    || (yr >= 35.0 && yr < 37.0 && xr >= 189.0 && xr < 192.0)
+                    || (yr >= 35.0 && yr < 37.0 && xr >= 184.0 && xr < 185.0)
+                    || (yr >= 38.0 && xr >= 195.0 && xr < 200.0)
+                    || (yr >= 37.0 && yr < 38.0 && xr >= 196.0 && xr < 198.0);
                 if is_hull {
                     let k = r * W + x;
                     mat[k] = SHIP;
@@ -445,7 +449,9 @@ impl MarineDrive {
                 }
             }
         }
-        for &(x, r, cr, cg, cb) in &SHIP_LIGHTS {
+        for &(lx, lr, cr, cg, cb) in &SHIP_LIGHTS {
+            let x = ((lx as f32 * SCALE).round() as usize).min(W - 1);
+            let r = (lr as f32 * SCALE).round() as usize;
             let k = r * W + x;
             mat[k] = SHIP;
             sr[k] = cr;
@@ -468,18 +474,19 @@ impl MarineDrive {
             let halo = 0.4 + 0.4 * s;
             let spill = 1.2 + 1.5 * s;
             let rad = (spill * 3.2).ceil();
-            let r_start = (ly - rad).floor().max(0.0) as usize;
-            let r_end = (ly + rad).ceil().min(H as f32) as usize;
-            let x_start = (lx - rad).floor().max(0.0) as usize;
-            let x_end = (lx + rad).ceil().min(W as f32) as usize;
+            let r_start = ((ly - rad) * SCALE).floor().max(0.0) as usize;
+            let r_end = ((ly + rad) * SCALE).ceil().min(H as f32) as usize;
+            let x_start = ((lx - rad) * SCALE).floor().max(0.0) as usize;
+            let x_end = ((lx + rad) * SCALE).ceil().min(W as f32) as usize;
             for r in r_start..r_end {
+                let py = (r as f32 + 0.5) * INV_S;
                 for x in x_start..x_end {
                     let k = r * W + x;
                     if mat[k] == WATER {
                         continue;
                     }
-                    let dx = x as f32 + 0.5 - lx;
-                    let dy = r as f32 + 0.5 - ly;
+                    let dx = (x as f32 + 0.5) * INV_S - lx;
+                    let dy = py - ly;
                     let d = (dx * dx + dy * dy).sqrt();
                     let c = (-(d / core).powi(2)).exp() * 2.2;
                     let iv = c * 0.7 + (-d / halo).exp() * 0.24 + (-d / spill).exp() * 0.02;
@@ -496,8 +503,8 @@ impl MarineDrive {
             let sy = shore_f(lx);
             let wj = 0.4 + 0.7 * s;
             let len = 2.0 + 8.0 * s;
-            for r in (sy.floor() as usize)..H {
-                let dy = r as f32 + 0.5 - sy;
+            for r in (sy * SCALE).floor() as usize..H {
+                let dy = (r as f32 + 0.5) * INV_S - sy;
                 if dy < 0.0 {
                     continue;
                 }
@@ -505,14 +512,14 @@ impl MarineDrive {
                 if a < 0.004 {
                     break;
                 }
-                let xs = (lx - 3.0 * wj - 1.0).floor().max(0.0) as usize;
-                let xe = (lx + 3.0 * wj + 1.0).ceil().min(W as f32) as usize;
+                let xs = ((lx - 3.0 * wj - 1.0) * SCALE).floor().max(0.0) as usize;
+                let xe = ((lx + 3.0 * wj + 1.0) * SCALE).ceil().min(W as f32) as usize;
                 for x in xs..xe {
                     let k = r * W + x;
                     if mat[k] != WATER {
                         continue;
                     }
-                    let g = a * (-((x as f32 + 0.5 - lx) / wj).powi(2)).exp();
+                    let g = a * (-(((x as f32 + 0.5) * INV_S - lx) / wj).powi(2)).exp();
                     if j == FLICK {
                         refl_fl[k] += g;
                     } else {
@@ -533,11 +540,12 @@ impl MarineDrive {
             sb[k] += lamp_i[k] * SODIUM[2] + lamp_w[k] * 0.8;
         }
 
-        for &(x, _, cr, cg, cb) in &SHIP_LIGHTS {
-            for r in HZ_U..(HZ_U + 14) {
-                let a = (-(r as f32 - HZ) / 5.0).exp() * 0.35;
+        for &(lx, _, cr, cg, cb) in &SHIP_LIGHTS {
+            let px_s = (lx as f32 * SCALE).round() as i32;
+            for r in HZ_U..(HZ_U + (14.0 * SCALE) as usize) {
+                let a = (-((r as f32 + 0.5) * INV_S - HZ) / 5.0).exp() * 0.35;
                 for dx in -1i32..=1 {
-                    let xx = x as i32 + dx;
+                    let xx = px_s + dx;
                     if xx < 0 || xx >= W as i32 {
                         continue;
                     }
@@ -554,19 +562,21 @@ impl MarineDrive {
         }
 
         for r in 0..H {
+            let py = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 if mat[k] != WATER {
                     continue;
                 }
-                let sy = sea_top(x as f32 + 0.5);
-                let d = r as f32 + 0.5 - sy;
+                let px = (x as f32 + 0.5) * INV_S;
+                let sy = sea_top(px);
+                let d = py - sy;
                 let mut ar = 0.0f32;
                 let mut ag = 0.0f32;
                 let mut ab = 0.0f32;
                 let mut n = 0;
                 for o in 0..3 {
-                    let ym = (sy - d * 0.55 - 0.3 - o as f32 * 0.7).floor() as i32;
+                    let ym = ((sy - d * 0.55 - 0.3 - o as f32 * 0.7) * SCALE - 0.5).floor() as i32;
                     if ym < 0 {
                         continue;
                     }
@@ -592,8 +602,8 @@ impl MarineDrive {
                     refl_g[k] += ag * inv;
                     refl_b[k] += ab * inv;
                 }
-                if x as f32 + 0.5 <= TIP + 4.0 {
-                    let sh = 0.025 * (-d / 5.0).exp() * smooth(TIP + 4.0, TIP - 6.0, x as f32 + 0.5);
+                if px <= TIP + 4.0 {
+                    let sh = 0.025 * (-d / 5.0).exp() * smooth(TIP + 4.0, TIP - 6.0, px);
                     refl_r[k] += sh * SODIUM[0];
                     refl_g[k] += sh * SODIUM[1];
                     refl_b[k] += sh * SODIUM[2];
@@ -610,18 +620,19 @@ impl MarineDrive {
             d + 0.05 * smooth(2.0, 14.0, yb) - 0.1 * smooth(6.0, 0.0, y) - 0.1 * smooth(22.0, HZ - 4.0, yb)
         };
         for r in 0..HZ_U {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
-                let y = r as f32 + 0.5;
-                let d = density(x as f32, y);
+                let xf = (x as f32 + 0.5) * INV_S;
+                let d = density(xf, y);
                 cover[r * CW + x] = smooth(0.47, 0.62, d) * 0.9;
-                clit[r * CW + x] = clamp01(0.5 + (d - density(x as f32 - 1.0, y + 2.5)) * 9.0 - (d - 0.6) * 1.4);
+                clit[r * CW + x] = clamp01(0.5 + (d - density(xf - 1.0, y + 2.5)) * 9.0 - (d - 0.6) * 1.4);
             }
         }
 
         let mut clear = vec![0.0f32; N];
         for k in 0..N {
-            let x = (k % W) as f32 + 0.5;
-            let y = (k / W) as f32 + 0.5;
+            let x = ((k % W) as f32 + 0.5) * INV_S;
+            let y = ((k / W) as f32 + 0.5) * INV_S;
             clear[k] = 1.0 - 0.9 * smooth(84.0, 96.0, x) * smooth(186.0, 176.0, x) * smooth(20.0, 28.0, y);
         }
 
@@ -635,8 +646,8 @@ impl MarineDrive {
         let mut bin_lo = [0usize; W];
         let mut bin_hi = [0usize; W];
         for x in 0..W {
-            bin_lo[x] = ((u_of(x as f32) - U0) / BIN).floor().max(0.0) as usize;
-            bin_hi[x] = (((u_of(x as f32 + 1.0) - U0) / BIN).floor().max(bin_lo[x] as f32) as usize).min(nb - 1);
+            bin_lo[x] = ((u_of(x as f32 * INV_S) - U0) / BIN).floor().max(0.0) as usize;
+            bin_hi[x] = (((u_of((x as f32 + 1.0) * INV_S) - U0) / BIN).floor().max(bin_lo[x] as f32) as usize).min(nb - 1);
         }
 
         Self {
@@ -674,7 +685,7 @@ impl MarineDrive {
     }
 
     pub fn render(&mut self, t: f32, cells: &mut [u8]) {
-        let drift = t * 1.3;
+        let drift = t * 1.3 * SCALE;
         self.lane_a.fill(0.0);
         self.lane_b.fill(0.0);
         let span = self.u_end + 12.0;
@@ -713,9 +724,10 @@ impl MarineDrive {
         };
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
+                let px = (x as f32 + 0.5) * INV_S;
                 let m = self.mat[k];
                 let mut cr = self.sr[k];
                 let mut cg = self.sg[k];
@@ -733,7 +745,7 @@ impl MarineDrive {
                     if c > 0.01 {
                         let l = self.clit[i0] + (self.clit[i1] - self.clit[i0]) * fx;
                         let g = self.sky_glow[k];
-                        let dmx = x as f32 + 0.5 - MOON_X;
+                        let dmx = px - MOON_X;
                         let dmy = y - MOON_Y;
                         let dm = (dmx * dmx + dmy * dmy).sqrt();
                         let near = (-dm / 16.0).exp();
@@ -760,28 +772,28 @@ impl MarineDrive {
                     cb += li * SODIUM[2] + lw * 0.8;
                     floor = 0.14;
                 } else if m == WATER {
-                    let v = (y - HZ) / (H as f32 - HZ);
-                    let w = 0.6 * noise_p(x as f32 * 0.06 + t * 0.1, y * 0.5 - t * 0.5, 0)
-                        + 0.4 * noise_p(x as f32 * 0.18 - t * 0.2, y * 1.0 - t * 1.0, 0);
+                    let v = (y - HZ) / (100.0 - HZ);
+                    let w = 0.6 * noise_p(px * 0.06 + t * 0.1, y * 0.5 - t * 0.5, 0)
+                        + 0.4 * noise_p(px * 0.18 - t * 0.2, y * 1.0 - t * 1.0, 0);
                     let swell = 0.45 + 0.95 * w;
-                    let open = 0.85 + 0.3 * (x as f32 / W as f32);
+                    let open = 0.85 + 0.3 * (px / 200.0);
                     cr = (0.05 - 0.01 * v) * swell * open;
                     cg = (0.095 - 0.015 * v) * swell * open;
                     cb = (0.23 - 0.03 * v) * swell * open;
 
-                    let rd = (x as f32 + 0.5 - MOON_X) / (0.8 + (y - HZ) * 0.12);
+                    let rd = (px - MOON_X) / (0.8 + (y - HZ) * 0.12);
                     let road = (-rd * rd).exp();
-                    let glint = smooth(0.52, 0.8, 0.45 * w + 0.55 * noise_p(x as f32 * 0.3 + t * 0.3, y * 1.4 - t * 1.4, 0)) * road;
+                    let glint = smooth(0.52, 0.8, 0.45 * w + 0.55 * noise_p(px * 0.3 + t * 0.3, y * 1.4 - t * 1.4, 0)) * road;
                     cr += 0.9 * glint + 0.03 * road;
                     cg += 0.88 * glint + 0.035 * road;
                     cb += 0.8 * glint + 0.05 * road;
 
-                    let wob = (noise_p(x as f32 * 0.05 + 7.0, y * 0.32 - t * 0.7, 0) - 0.5) * (1.4 + 4.5 * v);
-                    let sx = (x as f32 + wob).clamp(0.0, W as f32 - 1.001);
+                    let wob = (noise_p(px * 0.05 + 7.0, y * 0.32 - t * 0.7, 0) - 0.5) * (1.4 + 4.5 * v);
+                    let sx = ((px + wob) * SCALE - 0.5).clamp(0.0, W as f32 - 1.001);
                     let sx_i = sx as usize;
                     let fx = sx - sx_i as f32;
                     let i0 = r * W + sx_i;
-                    let dash = 0.45 + 0.9 * smooth(0.2, 0.55, noise_p(x as f32 * 0.16 + 3.0, y * 0.85 - t * 1.3, 0));
+                    let dash = 0.45 + 0.9 * smooth(0.2, 0.55, noise_p(px * 0.16 + 3.0, y * 0.85 - t * 1.3, 0));
                     let fl = (self.refl_fl[i0] + (self.refl_fl[i0 + 1] - self.refl_fl[i0]) * fx) * dash * lamp_on;
                     let rr = (self.refl_r[i0] + (self.refl_r[i0 + 1] - self.refl_r[i0]) * fx) * dash + fl * SODIUM[0];
                     let rg = (self.refl_g[i0] + (self.refl_g[i0 + 1] - self.refl_g[i0]) * fx) * dash + fl * SODIUM[1];
@@ -791,7 +803,7 @@ impl MarineDrive {
                     cg = cg * kill + rg;
                     cb = cb * kill + rb;
                     floor = 0.16;
-                    fade = smooth(H as f32 + 6.0, H as f32 - 8.0, y);
+                    fade = smooth(106.0, 92.0, y);
                 } else if m == ROAD {
                     let l = self.lane[k];
                     let a = if (l & 1) != 0 { self.col_a[x] } else { 0.0 };

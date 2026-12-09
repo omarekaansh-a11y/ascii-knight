@@ -1,5 +1,6 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_p, hash, mix, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S, N, SCALE,
+    W,
 };
 
 const HZ: f32 = 62.0;
@@ -173,17 +174,18 @@ impl KiteFestival {
         let mut flo = vec![0.02f32; N];
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let [sr, sg, sb] = sky_at(x as f32 + 0.5, y);
+                let px = (x as f32 + 0.5) * INV_S;
+                let [sr, sg, sb] = sky_at(px, y);
                 sk_r[k] = sr;
                 sk_g[k] = sg;
                 sk_b[k] = sb;
                 let mut cr = sr;
                 let mut cg = sg;
                 let mut cb = sb;
-                let dx = x as f32 + 0.5 - SUN_X;
+                let dx = px - SUN_X;
                 let dy = y - SUN_Y;
                 let ds = (dx * dx + dy * dy).sqrt();
                 if ds < SUN_R + 0.6 {
@@ -212,13 +214,13 @@ impl KiteFestival {
         };
 
         for x in 0..W {
-            let xf = x as f32;
-            let rt = ridge(xf + 0.5);
-            let bt = back_ridge(xf + 0.5);
-            let slope = ridge(xf + 1.5) - ridge(xf - 0.5);
-            let r_start = rt.min(bt).floor().max(0.0) as usize;
+            let xf = (x as f32 + 0.5) * INV_S;
+            let rt = ridge(xf);
+            let bt = back_ridge(xf);
+            let slope = ridge(xf + 1.0) - ridge(xf - 1.0);
+            let r_start = (rt.min(bt) * SCALE).floor().max(0.0) as usize;
             for r in r_start..H {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 if y >= rt {
                     let s = clamp01(0.5 - slope * 0.5 + 0.4 * (fbm_p(xf * 0.3, y * 0.3, 3, 0.0) - 0.5));
@@ -232,12 +234,13 @@ impl KiteFestival {
         }
 
         let fort_col = |lit: f32| [0.08 + 0.9 * lit, 0.06 + 0.5 * lit, 0.16 + 0.22 * lit];
-        for x in 112..197 {
-            let base = ridge_s(x as f32 + 0.5) + 1.0;
+        for x in (112.0 * SCALE) as i32..(197.0 * SCALE) as i32 {
+            let px = (x as f32 + 0.5) * INV_S;
+            let base = ridge_s(px) + 1.0;
             let wt = base - 3.0;
-            for r in (wt.floor() as i32 - 1)..((base + 2.0) as i32) {
-                let y = r as f32 + 0.5;
-                if y < wt && x % 2 == 1 {
+            for r in ((wt - 1.0) * SCALE).floor() as i32..((base + 2.0) * SCALE).ceil() as i32 {
+                let y = (r as f32 + 0.5) * INV_S;
+                if y < wt && (px.floor() as i32) % 2 == 1 {
                     continue;
                 }
                 if y < wt - 1.0 {
@@ -248,10 +251,10 @@ impl KiteFestival {
         }
         for &bx in &[114, 127, 139, 171, 184, 195] {
             let base = ridge_s(bx as f32) + 1.0;
-            for r in (base - 9.0).floor() as i32..(base + 2.0) as i32 {
-                for x in (bx - 3)..=(bx + 3) {
-                    let y = r as f32 + 0.5;
-                    let dx = x as f32 + 0.5 - bx as f32;
+            for r in ((base - 9.0) * SCALE).floor() as i32..((base + 2.0) * SCALE).ceil() as i32 {
+                for x in ((bx as f32 - 3.0) * SCALE).floor() as i32..=((bx as f32 + 3.0) * SCALE).ceil() as i32 {
+                    let y = (r as f32 + 0.5) * INV_S;
+                    let dx = (x as f32 + 0.5) * INV_S - bx as f32;
                     let top = base - 6.0;
                     let tower = dx.abs() <= 2.4 && y >= top;
                     let dome = (dx / 2.0).powi(2) + ((y - top) / 2.2).powi(2) <= 1.0 && y < top;
@@ -263,17 +266,18 @@ impl KiteFestival {
         }
         {
             let top = ridge_s(153.0) - 8.0;
-            let end_r = (ridge_s(153.0) + 2.0) as i32;
-            for r in (top.floor() as i32 - 4)..end_r {
-                for x in 142..165 {
-                    let y = r as f32 + 0.5;
+            let end_r = ((ridge_s(153.0) + 2.0) * SCALE).ceil() as i32;
+            for r in ((top - 4.0) * SCALE).floor() as i32..end_r {
+                for x in (142.0 * SCALE) as i32..(165.0 * SCALE) as i32 {
+                    let y = (r as f32 + 0.5) * INV_S;
+                    let px = (x as f32 + 0.5) * INV_S;
                     let mut on = y >= top;
-                    let mut lit = if x < 144 { 0.6 } else if y < top + 1.0 { 0.5 } else { 0.0 };
-                    if on && (x - 142) % 3 == 1 && (r - top.floor() as i32).rem_euclid(3) == 1 && y > top + 1.0 {
+                    let mut lit = if px < 144.0 { 0.6 } else if y < top + 1.0 { 0.5 } else { 0.0 };
+                    if on && (px - 142.0).floor() as i32 % 3 == 1 && (y - top).floor() as i32 % 3 == 1 && y > top + 1.0 {
                         lit = 0.3;
                     }
                     for &cx in &[145.0f32, 153.5, 162.0] {
-                        let dx = x as f32 + 0.5 - cx;
+                        let dx = px - cx;
                         let dy = y - top;
                         if (dx / 1.7).powi(2) + (dy / 2.2).powi(2) <= 1.0 && dy < 0.0 {
                             on = true;
@@ -293,7 +297,7 @@ impl KiteFestival {
 
         let mut hands: Vec<(f32, f32, f32)> = Vec::new();
         let wall = |bg_r: &mut [f32], bg_g: &mut [f32], bg_b: &mut [f32], dep: &mut [f32], flo: &mut [f32], x: i32, r: i32, c: [f32; 3], light: f32, haze: f32, d: f32| {
-            let hz = haze_at(x as f32 + 0.5);
+            let hz = haze_at((x as f32 + 0.5) * INV_S);
             put(bg_r, bg_g, bg_b, dep, flo, x, r, [mix(c[0] * light, hz[0], haze), mix(c[1] * light, hz[1], haze), mix(c[2] * light, hz[2], haze)], d, 0.04);
         };
 
@@ -305,34 +309,50 @@ impl KiteFestival {
             for (tier, &hw) in spans.iter().enumerate() {
                 let t_top = base - 4 * (tier as i32 + 1);
                 let up = if tier + 1 < spans.len() { spans[tier + 1] } else { -1 };
-                for x in (cx - hw)..(cx + hw) {
-                    let lx = x - (cx - hw);
-                    for tr in 0..4 {
-                        let r = t_top + tr;
-                        if tr == 0 {
-                            wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, 1.0, 0.1, d);
-                        } else if tr == 3 {
-                            wall(bg_r, bg_g, bg_b, dep, flo, x, r, pink, 0.26, 0.1, d);
-                        } else if lx % 2 == 1 {
-                            wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, if tr == 1 { 1.0 } else { 0.8 }, 0.1, d);
-                        } else {
-                            wall(bg_r, bg_g, bg_b, dep, flo, x, r, pink, 0.3, 0.1, d);
+                let x0 = ((cx - hw) as f32 * SCALE).floor() as i32;
+                let x1 = ((cx + hw) as f32 * SCALE).ceil() as i32;
+                let r0 = ((t_top - 1) as f32 * SCALE).floor() as i32;
+                let r1 = ((t_top + 4) as f32 * SCALE).ceil() as i32;
+                for x in x0..x1 {
+                    let px = (x as f32 + 0.5) * INV_S;
+                    let lx = (px - (cx - hw) as f32).floor() as i32;
+                    for r in r0..r1 {
+                        let y = (r as f32 + 0.5) * INV_S;
+                        let tr = y - t_top as f32;
+                        if tr >= -1.0 && tr < 0.0 {
+                            if (px - cx as f32).abs() > up as f32 && lx % 3 == 1 {
+                                wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, 0.9, 0.1, d);
+                            }
+                        } else if tr >= 0.0 && tr < 4.0 {
+                            let tri = tr.floor() as i32;
+                            if tri == 0 {
+                                wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, 1.0, 0.1, d);
+                            } else if tri == 3 {
+                                wall(bg_r, bg_g, bg_b, dep, flo, x, r, pink, 0.26, 0.1, d);
+                            } else if lx % 2 == 1 {
+                                wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, if tri == 1 { 1.0 } else { 0.8 }, 0.1, d);
+                            } else {
+                                wall(bg_r, bg_g, bg_b, dep, flo, x, r, pink, 0.3, 0.1, d);
+                            }
                         }
-                    }
-                    if (x as f32 + 0.5 - cx as f32).abs() > up as f32 && lx % 3 == 1 {
-                        wall(bg_r, bg_g, bg_b, dep, flo, x, t_top - 1, trim, 0.9, 0.1, d);
                     }
                 }
             }
             let ct = base - 4 * spans.len() as i32;
-            for r in (ct - 4)..ct {
-                for x in (cx - 4)..(cx + 4) {
-                    if (x as f32 + 0.5 - cx as f32).abs() <= (r - (ct - 4)) as f32 * 1.2 + 0.6 {
-                        wall(bg_r, bg_g, bg_b, dep, flo, x, r, if r == ct - 1 { trim } else { pink }, if r == ct - 1 { 1.0 } else { 0.7 }, 0.1, d);
+            for r in ((ct - 5) as f32 * SCALE).floor() as i32..(ct as f32 * SCALE).ceil() as i32 {
+                let y = (r as f32 + 0.5) * INV_S;
+                for x in ((cx - 4) as f32 * SCALE).floor() as i32..((cx + 4) as f32 * SCALE).ceil() as i32 {
+                    let px = (x as f32 + 0.5) * INV_S;
+                    if y < (ct - 4) as f32 {
+                        if (px - cx as f32).abs() < 0.5 {
+                            wall(bg_r, bg_g, bg_b, dep, flo, x, r, trim, 0.9, 0.1, d);
+                        }
+                    } else if y < ct as f32 && (px - cx as f32).abs() <= (y - (ct - 4) as f32) * 1.2 + 0.6 {
+                        let is_base = y >= (ct - 1) as f32;
+                        wall(bg_r, bg_g, bg_b, dep, flo, x, r, if is_base { trim } else { pink }, if is_base { 1.0 } else { 0.7 }, 0.1, d);
                     }
                 }
             }
-            wall(bg_r, bg_g, bg_b, dep, flo, cx, ct - 5, trim, 0.9, 0.1, d);
         };
 
         for (li, l) in LAYERS.iter().enumerate() {
@@ -342,7 +362,7 @@ impl KiteFestival {
             let rp = [1i32, 1, 2, 2, 3][li];
             let mut x0 = -2 - (hash(li as i32, 99) * 6.0).floor() as i32;
             let mut bi = 0i32;
-            while x0 < W as i32 + 2 {
+            while x0 < 202 {
                 let s = li as i32 * 1000 + bi;
                 let w = (l.wmin + hash(s, 1) * (l.wmax - l.wmin)).round() as i32;
                 let h = (l.hmin + hash(s, 2) * (l.hmax - l.hmin)).round() as i32;
@@ -357,12 +377,17 @@ impl KiteFestival {
                 let py = if li <= 2 { 4 } else { 5 };
                 let ww = if li == 4 { 2 } else { 1 };
                 let wh = if li >= 3 { 3 } else { 2 };
-                let r_start = (top - if kangura { if li == 4 { 2 } else { 1 } } else { 0 }).max(0);
+                let r_start = ((top - if kangura { if li == 4 { 2 } else { 1 } } else { 0 }).max(0) as f32 * SCALE).floor() as i32;
+                let px0 = (x0.max(0) as f32 * SCALE).floor() as i32;
+                let px1 = ((x0 + w).min(200) as f32 * SCALE).ceil().min(W as f32) as i32;
                 for r in r_start..H as i32 {
-                    for x in x0.max(0)..(x0 + w).min(W as i32) {
-                        let lx = x - x0;
-                        let ly = r - top;
-                        let fy = ly - rp;
+                    let y = (r as f32 + 0.5) * INV_S;
+                    let ly_f = y - top as f32;
+                    let ly = ly_f.floor() as i32;
+                    let fy = ly - rp;
+                    for x in px0..px1 {
+                        let cx_f = (x as f32 + 0.5) * INV_S;
+                        let lx = (cx_f - x0 as f32).floor() as i32;
                         let mut light = 0.72f32;
                         let mut c = face;
                         if lx >= w - 1 && li >= 1 && ly >= 0 {
@@ -395,7 +420,7 @@ impl KiteFestival {
                                 light *= 0.35;
                             }
                         }
-                        let extra = if fy < 1 { 0.25 * (-(x as f32 - SUN_X).abs() / 45.0).exp() } else { 0.0 };
+                        let extra = if fy < 1 { 0.25 * (-(cx_f - SUN_X).abs() / 45.0).exp() } else { 0.0 };
                         wall(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, x, r, c, light + extra, l.haze, l.d);
                         if fy >= 2 && x >= 0 && r >= 0 {
                             flo[(r as usize) * W + (x as usize)] = 0.0;
@@ -406,9 +431,11 @@ impl KiteFestival {
                     let mw = li as i32 + 1;
                     let mh = li as i32;
                     let mx = x0 + 1 + (hash(s, 14) * (w - mw - 2) as f32).floor() as i32;
-                    for r in (top - mh)..top {
-                        for x in mx..(mx + mw) {
-                            wall(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, x, r, roof, if r == top - mh { 1.1 } else if x == mx { 0.6 } else { 0.42 }, l.haze, l.d);
+                    for r in ((top - mh) as f32 * SCALE).floor() as i32..(top as f32 * SCALE).ceil() as i32 {
+                        let ly = ((r as f32 + 0.5) * INV_S).floor() as i32;
+                        for x in (mx as f32 * SCALE).floor() as i32..((mx + mw) as f32 * SCALE).ceil() as i32 {
+                            let lx = ((x as f32 + 0.5) * INV_S).floor() as i32;
+                            wall(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, x, r, roof, if ly == top - mh { 1.1 } else if lx == mx { 0.6 } else { 0.42 }, l.haze, l.d);
                         }
                     }
                 }
@@ -416,8 +443,8 @@ impl KiteFestival {
                     let tw = if li == 4 { 3 } else { 2 };
                     let th = li as i32 - 1;
                     let tx = x0 + w - tw - 1 - (hash(s, 15) * 3.0).floor() as i32;
-                    for r in (top - th)..top {
-                        for x in tx..(tx + tw) {
+                    for r in ((top - th) as f32 * SCALE).floor() as i32..(top as f32 * SCALE).ceil() as i32 {
+                        for x in (tx as f32 * SCALE).floor() as i32..((tx + tw) as f32 * SCALE).ceil() as i32 {
                             put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, x, r, [0.1, 0.08, 0.12], l.d, 0.02);
                         }
                     }
@@ -428,10 +455,11 @@ impl KiteFestival {
                     let ch = (cw * 0.75).round().max(1.0);
                     let rr = cw / 2.0 + 0.3;
                     let slab = top as f32 - ch - 1.0;
-                    for r in (slab - rr * 1.1 - 2.0).floor() as i32..top {
-                        for x in (cx - rr - 1.0).floor() as i32..=(cx + rr + 1.0) as i32 {
-                            let y = r as f32 + 0.5;
-                            let dx = x as f32 + 0.5 - cx;
+                    for r in ((slab - rr * 1.1 - 2.0) * SCALE).floor() as i32..(top as f32 * SCALE).ceil() as i32 {
+                        for x in ((cx - rr - 1.0) * SCALE).floor() as i32..=((cx + rr + 1.0) * SCALE).ceil() as i32 {
+                            let y = (r as f32 + 0.5) * INV_S;
+                            let px_f = (x as f32 + 0.5) * INV_S;
+                            let dx = px_f - cx;
                             let mut light = -1.0f32;
                             if y >= top as f32 - ch && dx.abs() <= cw / 2.0 {
                                 light = if dx.abs() > cw / 2.0 - 1.0 || cw < 3.0 { 0.75 } else { 0.12 };
@@ -445,7 +473,7 @@ impl KiteFestival {
                             if light < 0.0 || x < 0 || x >= W as i32 || r < 0 {
                                 continue;
                             }
-                            let hz = haze_at(x as f32 + 0.5);
+                            let hz = haze_at(px_f);
                             let c = [light, 0.84 * light, 0.72 * light];
                             put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, x, r, [mix(c[0], hz[0], l.haze), mix(c[1], hz[1], l.haze), mix(c[2], hz[2], l.haze)], l.d, 0.04);
                         }
@@ -458,7 +486,7 @@ impl KiteFestival {
                             continue;
                         }
                         let fx = (x0 as f32 + 2.0 + (j as f32 + hash(s, 42 + j)) / n as f32 * (w - 4) as f32).round() as i32;
-                        if fx < 3 || fx > W as i32 - 3 {
+                        if fx < 3 || fx > 197 {
                             continue;
                         }
                         let fs = s * 3 + j;
@@ -466,9 +494,20 @@ impl KiteFestival {
                         let skin = [0.32, 0.18, 0.16];
                         let legs = if hash(fs, 32) < 0.5 { [0.92, 0.9, 0.86] } else { [0.3, 0.18, 0.24] };
                         let rtop = top + rp;
+                        let mut put_fig = |ox: i32, oy: i32, c: [f32; 3]| {
+                            let x0p = ((fx + ox) as f32 * SCALE).floor() as i32;
+                            let x1p = ((fx + ox + 1) as f32 * SCALE).floor() as i32;
+                            let r0p = ((rtop + oy) as f32 * SCALE).floor() as i32;
+                            let r1p = ((rtop + oy + 1) as f32 * SCALE).floor() as i32;
+                            for rr in r0p..=r1p {
+                                for xx in x0p..=x1p {
+                                    put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, xx, rr, c, l.d + 0.01, 0.1);
+                                }
+                            }
+                        };
                         let hand_off: (f32, f32) = if l.size == 2 {
                             for &(ox, oy, c) in &[(0, -3, skin), (0, -2, cloth), (0, -1, legs), (-1, -3, cloth)] {
-                                put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, fx + ox, rtop + oy, c, l.d + 0.01, 0.1);
+                                put_fig(ox, oy, c);
                             }
                             (-1.0, -4.0)
                         } else if l.size == 3 {
@@ -476,7 +515,7 @@ impl KiteFestival {
                                 (0, -5, skin), (0, -4, cloth), (0, -3, cloth), (1, -4, cloth),
                                 (0, -2, legs), (0, -1, legs), (-1, -5, cloth), (-2, -6, skin),
                             ] {
-                                put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, fx + ox, rtop + oy, c, l.d + 0.01, 0.1);
+                                put_fig(ox, oy, c);
                             }
                             (-2.0, -6.5)
                         } else {
@@ -488,7 +527,7 @@ impl KiteFestival {
                                 (0, -2, legs), (0, -1, legs), (1, -2, legs), (1, -1, legs),
                                 (-1, -6, cloth), (-2, -7, cloth), (-3, -8, skin),
                             ] {
-                                put(&mut bg_r, &mut bg_g, &mut bg_b, &mut dep, &mut flo, fx + ox, rtop + oy, c, l.d + 0.01, 0.1);
+                                put_fig(ox, oy, c);
                             }
                             (-3.0, -8.5)
                         };
@@ -652,7 +691,7 @@ impl KiteFestival {
 
     fn draw_string(&mut self, x0: f32, y0: f32, d0: f32, x1: f32, y1: f32, d1: f32, fade_out: bool, z: f32) {
         let len = (x1 - x0).hypot(y1 - y0);
-        let n = (len * 1.4).ceil() as i32;
+        let n = (len * 1.4 * SCALE).ceil() as i32;
         if n <= 0 {
             return;
         }
@@ -662,8 +701,8 @@ impl KiteFestival {
             let s = i as f32 / n as f32;
             let x = mix(x0, x1, s);
             let y = mix(y0, y1, s) + sag * 4.0 * s * (1.0 - s);
-            let ix = x.floor() as i32;
-            let iy = y.floor() as i32;
+            let ix = (x * SCALE).floor() as i32;
+            let iy = (y * SCALE).floor() as i32;
             if ix < 0 || ix >= W as i32 || iy < 0 || iy >= H as i32 {
                 continue;
             }
@@ -702,8 +741,8 @@ impl KiteFestival {
         let hz = (1.0 - z.min(1.0)).powf(1.4) * 0.25;
 
         if h < 1.7 {
-            let ix = cx.floor() as i32;
-            let iy = cy.floor() as i32;
+            let ix = (cx * SCALE).floor() as i32;
+            let iy = (cy * SCALE).floor() as i32;
             if ix < 0 || ix >= W as i32 || iy < 0 || iy >= H as i32 - 1 {
                 return;
             }
@@ -724,10 +763,10 @@ impl KiteFestival {
         let rad = ((h + tri + tl).max(w) + 1.5).ceil();
         let big = h >= 2.6;
         let edge = (w * fl).min(h).max(0.7);
-        let r0 = (cy - rad).floor().max(0.0) as usize;
-        let r1 = (cy + rad).min((H - 1) as f32) as usize;
-        let x0 = (cx - rad).floor().max(0.0) as usize;
-        let x1 = (cx + rad).min((W - 1) as f32) as usize;
+        let r0 = ((cy - rad) * SCALE).floor().max(0.0) as usize;
+        let r1 = ((cy + rad) * SCALE).ceil().min((H - 1) as f32) as usize;
+        let x0 = ((cx - rad) * SCALE).floor().max(0.0) as usize;
+        let x1 = ((cx + rad) * SCALE).ceil().min((W - 1) as f32) as usize;
 
         for r in r0..=r1 {
             for x in x0..=x1 {
@@ -735,8 +774,8 @@ impl KiteFestival {
                 if self.dep[k] >= z {
                     continue;
                 }
-                let dx = x as f32 + 0.5 - cx;
-                let dy = r as f32 + 0.5 - cy;
+                let dx = (x as f32 + 0.5) * INV_S - cx;
+                let dy = (r as f32 + 0.5) * INV_S - cy;
                 let u = (dx * ca + dy * sa) / fl;
                 let v = -dx * sa + dy * ca;
                 let q = u.abs() / w + v.abs() / if v < 0.0 { h * 0.92 } else { h };
@@ -820,8 +859,8 @@ impl KiteFestival {
                             (cx, cy, &[(0, 0), (-1, 0), (1, 0), (-2, 0), (2, 0)])
                         }
                     };
-                    let ix = bx.floor() as i32;
-                    let iy = by.floor() as i32;
+                    let ix = (bx * SCALE).floor() as i32;
+                    let iy = (by * SCALE).floor() as i32;
                     for &(ox, oy) in cells_arr {
                         let x = ix + ox;
                         let y = iy + oy;

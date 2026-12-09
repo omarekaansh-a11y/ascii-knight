@@ -1,4 +1,4 @@
-use crate::common::{clamp01, hash, mix, noise, smooth, PaletteLut, H, N, W};
+use crate::common::{clamp01, hash, mix, noise, smooth, PaletteLut, H, INV_S, N, SCALE as RES_SCALE, W};
 
 const PALETTE: [[u8; 3]; 27] = [
     [0x16, 0x16, 0x16], [0x24, 0x24, 0x24], [0x36, 0x36, 0x36], [0x4a, 0x4a, 0x4a],
@@ -40,7 +40,7 @@ const INK: [&str; 26] = [
     " 000000000000000000000000000000000000000000000000000000000000",
 ];
 
-const SCALE: f32 = 1.36;
+const PRISM_SCALE: f32 = 1.36;
 const TOP: f32 = 12.0;
 const ENTER: f32 = 0.46;
 const LEAVE: f32 = 0.5;
@@ -58,7 +58,7 @@ const BANDS: [[f32; 3]; 7] = [
     [0.6, 0.28, 1.0],
 ];
 
-#[inline]
+#[inline(always)]
 fn spectrum(u: f32) -> [f32; 3] {
     let f = clamp01(u) * (BANDS.len() - 1) as f32;
     let i = (f.floor() as usize).min(BANDS.len() - 2);
@@ -68,7 +68,7 @@ fn spectrum(u: f32) -> [f32; 3] {
     [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)]
 }
 
-#[inline]
+#[inline(always)]
 fn seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
     let dx = bx - ax;
     let dy = by - ay;
@@ -151,20 +151,20 @@ impl BlackPrism {
             a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
         };
 
-        let left = W as f32 / 2.0 - ((c1 + 1 - c0) as f32 * SCALE) / 2.0;
-        let base = TOP + (gh as f32) * 2.0 * SCALE;
-        let floor_row = base.round() as usize;
+        let left = 200.0 / 2.0 - ((c1 + 1 - c0) as f32 * PRISM_SCALE) / 2.0;
+        let base = TOP + (gh as f32) * 2.0 * PRISM_SCALE;
+        let floor_row = (base * RES_SCALE).round() as usize;
 
         let mut cov = vec![0.0f32; N];
         for r in 0..H {
+            let py = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
-                let px = x as f32 + 0.5;
-                let py = r as f32 + 0.5;
+                let px = (x as f32 + 0.5) * INV_S;
                 let mut s = 0.0;
                 for j in -1..=1 {
                     for i in -1..=1 {
-                        let gx = c0 as f32 + ((px + i as f32 * 0.9) - left) / SCALE;
-                        let gy = ((py + j as f32 * 1.1) - TOP) / (2.0 * SCALE);
+                        let gx = c0 as f32 + ((px + i as f32 * 0.9) - left) / PRISM_SCALE;
+                        let gy = ((py + j as f32 * 1.1) - TOP) / (2.0 * PRISM_SCALE);
                         s += bilinear(gx, gy);
                     }
                 }
@@ -178,14 +178,14 @@ impl BlackPrism {
                 let k = r * W + x;
                 let gx = cov[k + 1] - cov[k - 1];
                 let gy = cov[k + W] - cov[k - W];
-                rim[k] = clamp01((gx * gx + gy * gy).sqrt() * 1.25);
+                rim[k] = clamp01((gx * gx + gy * gy).sqrt() * 1.25 * RES_SCALE);
             }
         }
 
-        let ax = W as f32 / 2.0;
+        let ax = 100.0;
         let ay = TOP;
         let lx = left;
-        let rx = W as f32 - left;
+        let rx = 200.0 - left;
         let by = base;
         let ex = mix(ax, lx, ENTER);
         let ey = mix(ay, by, ENTER);
@@ -209,10 +209,10 @@ impl BlackPrism {
         let r_norm = ((by - ay).powi(2) + (rx - ax).powi(2)).sqrt();
 
         for r in 0..H {
+            let py = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let px = x as f32 + 0.5;
-                let py = r as f32 + 0.5;
+                let px = (x as f32 + 0.5) * INV_S;
                 let (d, s) = seg(px, py, sx, sy, ex, ey);
                 beam_d[k] = d;
                 beam_s[k] = s * beam_len;
@@ -236,7 +236,7 @@ impl BlackPrism {
 
                 let fx = px - xx;
                 let fy = py - xy;
-                if fx > -2.0 && py < floor_row as f32 {
+                if fx > -2.0 && py < base {
                     let a = fy.atan2(fx);
                     fan_u[k] = (a - RED) / (VIOLET - RED);
                     fan_r[k] = (fx * fx + fy * fy).sqrt();
@@ -248,8 +248,8 @@ impl BlackPrism {
         for i in 0..DUST {
             let ii = i as i32;
             motes.push(Mote {
-                mx: hash(ii, 1) * W as f32,
-                my: hash(ii, 2) * floor_row as f32,
+                mx: hash(ii, 1) * 200.0,
+                my: hash(ii, 2) * base,
                 vx: 0.6 + hash(ii, 3) * 2.4,
                 vy: (hash(ii, 4) - 0.5) * 1.2,
                 ph: hash(ii, 5) * 6.28,
@@ -287,13 +287,15 @@ impl BlackPrism {
     pub fn render(&mut self, t: f32, cells: &mut [u8]) {
         let pulse = 0.84 + 0.16 * (t * 1.6).sin();
         self.spark.fill(0.0);
-        let wf = W as f32;
-        let ff = self.floor_row as f32;
+        let wf = 200.0f32;
+        let ff = self.by;
         for m in &self.motes {
             let x = (m.mx + m.vx * t + 2.0 * (t * 0.4 + m.ph).sin()).rem_euclid(wf);
             let y = (m.my + m.vy * t + 1.5 * (t * 0.3 + m.ph * 2.0).sin()).rem_euclid(ff);
-            let k = (y.floor() as usize) * W + (x.floor() as usize);
-            if k < N {
+            let rx = (x * RES_SCALE).floor() as usize;
+            let ry = (y * RES_SCALE).floor() as usize;
+            if rx < W && ry < H {
+                let k = ry * W + rx;
                 let s = (0.5 + 0.5 * (t * m.tw + m.ph).sin()).powi(3);
                 if s > self.spark[k] {
                     self.spark[k] = s;
@@ -302,33 +304,36 @@ impl BlackPrism {
         }
 
         for r in 0..H {
+            let yf = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
+                let xf = (x as f32 + 0.5) * INV_S;
                 let (mut cr, mut cg, mut cbl) = (0.0f32, 0.0f32, 0.0f32);
 
                 if r >= self.floor_row {
-                    let below = r - self.floor_row;
-                    let m = (self.floor_row - 1 - below) * W;
-                    let wob = (0.7 * (r as f32 * 1.7 + t * 2.0).sin()).round() as isize;
+                    let below_r = r - self.floor_row;
+                    let below = below_r as f32 * INV_S;
+                    let m = (self.floor_row - 1 - below_r) * W;
+                    let wob = (0.7 * RES_SCALE * (yf * 1.7 + t * 2.0).sin()).round() as isize;
                     let xi = x as isize;
                     let x0 = (xi - 1 + wob).clamp(0, (W - 1) as isize) as usize;
                     let x1 = (xi + 1 + wob).clamp(0, (W - 1) as isize) as usize;
                     let xc = (xi + wob).clamp(0, (W - 1) as isize) as usize;
-                    let fall = 0.6 * (-(below as f32) / 10.0).exp();
+                    let fall = 0.6 * (-below / 10.0).exp();
                     cr = (self.r_buf[m + x0] + 2.0 * self.r_buf[m + xc] + self.r_buf[m + x1]) * 0.25 * fall;
                     cg = (self.g_buf[m + x0] + 2.0 * self.g_buf[m + xc] + self.g_buf[m + x1]) * 0.25 * fall;
                     cbl = (self.b_buf[m + x0] + 2.0 * self.b_buf[m + xc] + self.b_buf[m + x1]) * 0.25 * fall;
-                    if below == 0 {
-                        let q = (x as f32 + 0.5 - self.ax) / 60.0;
+                    if below_r == 0 {
+                        let q = (xf - self.ax) / 60.0;
                         let h = 0.1 + 0.25 * (-q * q).exp();
                         cr += h;
                         cg += h;
                         cbl += h;
                     }
-                    if (x as f32) > self.xx {
-                        let u = clamp01((x as f32 - self.xx) / (W as f32 - self.xx));
+                    if xf > self.xx {
+                        let u = clamp01((xf - self.xx) / (200.0 - self.xx));
                         let [sr, sg, sb] = spectrum(0.55 + 0.45 * u);
-                        let spill = 0.13 * smooth(0.0, 0.25, u) * (-(below as f32) / 4.0).exp() * pulse;
+                        let spill = 0.13 * smooth(0.0, 0.25, u) * (-below / 4.0).exp() * pulse;
                         cr += sr * spill;
                         cg += sg * spill;
                         cbl += sb * spill;
@@ -367,8 +372,6 @@ impl BlackPrism {
                         lb += sb * edge;
                     }
 
-                    let xf = x as f32 + 0.5;
-                    let yf = r as f32 + 0.5;
                     let de = ((xf - self.ex).powi(2) + (yf - self.ey).powi(2)).sqrt();
                     let dx = ((xf - self.xx).powi(2) + (yf - self.xy).powi(2)).sqrt();
                     let spot = ((-de / 2.2).exp() * 1.1 + (-de / 7.0).exp() * 0.08) * pulse;
@@ -394,7 +397,7 @@ impl BlackPrism {
 
                     if c > 0.01 {
                         let py = (yf - self.ay) / (self.by - self.ay);
-                        let drift = 0.5 + 0.5 * (t * 0.5 + (x as f32 - r as f32) * 0.04).sin();
+                        let drift = 0.5 + 0.5 * (t * 0.5 + (xf - yf) * 0.04).sin();
                         let mut g = 0.012 * py + self.sheen[k] * (0.5 + 0.5 * drift);
                         g += self.inner[k] * 0.55 * pulse + self.ghost[k] * 0.08;
                         let tint = smooth(0.4, 1.0, (xf - self.ex) / (self.xx - self.ex)) * self.inner[k] * 0.25;

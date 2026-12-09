@@ -1,4 +1,4 @@
-use crate::common::{clamp01, fbm, hash, mix, noise, smooth, PaletteLut, H, N, W};
+use crate::common::{clamp01, fbm, hash, mix, noise, smooth, PaletteLut, H, INV_S, N, SCALE, W};
 
 const PALETTE: [[u8; 3]; 29] = [
     [0x11, 0x4a, 0x66], [0x16, 0x5c, 0x78], [0x1d, 0x70, 0x8a], [0x27, 0x86, 0x9b],
@@ -36,23 +36,23 @@ impl Prng {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn dome(u: f32) -> f32 {
     1.0 - (1.0 - u * u).max(0.0).sqrt()
 }
 
-#[inline]
+#[inline(always)]
 fn left_top(x: f32) -> f32 {
     47.0 + 56.0 * dome((x / 86.0).min(1.0)) - 8.0 * fbm(x * 0.06, 3.1, 4) + 3.0 * ((10.0 - x) / 10.0).max(0.0)
 }
 
-#[inline]
+#[inline(always)]
 fn right_top(x: f32) -> f32 {
     let q = (x - 191.0) / 6.0;
     69.0 + 34.0 * dome(((196.0 - x) / 48.0).min(1.0)) - 5.0 * fbm(x * 0.08, 8.3, 3) - 3.0 * (-q * q).exp()
 }
 
-#[inline]
+#[inline(always)]
 fn far_top(x: f32) -> f32 {
     let q = (x - 120.0) / 18.0;
     (HZ - 1) as f32 - 6.0 * fbm(x * 0.035 + 2.0, 1.7, 3) - 3.0 * (-q * q).exp()
@@ -158,18 +158,20 @@ impl DeepReef {
         let mut ray_at = vec![0u16; N];
         let suny = -12.0f32;
         for r in 0..H {
+            let ry = (r as f32 + 0.5) * INV_S;
+            let v = ry / 100.0;
             for x in 0..W {
                 let k = r * W + x;
-                let v = (r as f32 + 0.5) / H as f32;
+                let rx = (x as f32 + 0.5) * INV_S;
                 let up = (1.0 - v).powf(2.2);
-                let sun = (-((x as f32 - SUNX) / 52.0).powi(2) - ((r as f32 - 4.0) / 34.0).powi(2)).exp();
-                let haze = (-((r as f32 - 54.0) / 15.0).powi(2)).exp() * (1.0 - 0.6 * smooth(30.0, 100.0, (x as f32 - 112.0).abs()));
-                let edge = 1.0 - 0.4 * smooth(50.0, 104.0, (x as f32 - 112.0).abs()) * smooth(8.0, 70.0, r as f32) - 0.3 * smooth(66.0, 100.0, r as f32);
-                let veil = 0.78 + 0.44 * fbm(x as f32 * 0.022 + 5.0, r as f32 * 0.04, 4);
+                let sun = (-((rx - SUNX) / 52.0).powi(2) - ((ry - 4.0) / 34.0).powi(2)).exp();
+                let haze = (-((ry - 54.0) / 15.0).powi(2)).exp() * (1.0 - 0.6 * smooth(30.0, 100.0, (rx - 112.0).abs()));
+                let edge = 1.0 - 0.4 * smooth(50.0, 104.0, (rx - 112.0).abs()) * smooth(8.0, 70.0, ry) - 0.3 * smooth(66.0, 100.0, ry);
+                let veil = 0.78 + 0.44 * fbm(rx * 0.022 + 5.0, ry * 0.04, 4);
                 wr[k] = (0.012 + 0.09 * up + 0.05 * sun + 0.04 * haze) * edge * veil;
                 wg[k] = (0.1 + 0.32 * up + 0.14 * sun + 0.15 * haze) * edge * veil;
                 wb[k] = (0.15 + 0.27 * up + 0.12 * sun + 0.17 * haze) * edge * veil;
-                let a = (x as f32 + 0.5 - SUNX).atan2(r as f32 + 0.5 - suny);
+                let a = (rx - SUNX).atan2(ry - suny);
                 ray_at[k] = (((a + 1.6) * 100.0).round() as isize).clamp(0, (RAYS - 1) as isize) as u16;
             }
         }
@@ -204,22 +206,22 @@ impl DeepReef {
         let fan_r = 27.0f32;
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xf = x as f32;
-                if r >= HZ + 2 {
+                let xf = (x as f32 + 0.5) * INV_S;
+                if y >= (HZ + 2) as f32 {
                     let d = y - HZ as f32;
                     let z = 300.0 / d;
                     let near = 0.4 + 0.6 * (d / 38.0);
-                    let sx = (xf + 0.5 - 100.0) / near;
+                    let sx = (xf - 100.0) / near;
                     let sy = 30.0 * d.ln();
                     let aa = smooth(2.2, 1.4, 30.0 / d);
                     let ph = sy + 7.0 * fbm(sx * 0.07, sy * 0.06, 2) + sx * 0.05;
                     let crest = (0.5 + 0.5 * ph.sin()).powi(3) * smooth(0.3, 0.6, fbm(sx * 0.09 + 7.0, sy * 0.12, 2));
                     let rip = 0.74 + aa * (0.5 * crest - 0.12) + 0.12 * (fbm(sx * 0.08, sy * 0.15, 3) - 0.5);
                     mat[k] = SAND;
-                    let lit = 0.6 + 0.15 * smooth(100.0, 130.0, xf) - 0.3 * smooth(84.0, 100.0, r as f32);
+                    let lit = 0.6 + 0.15 * smooth(100.0, 130.0, xf) - 0.3 * smooth(84.0, 100.0, y);
                     ar[k] = 0.38 * rip * lit;
                     ag[k] = 0.37 * rip * lit;
                     ab[k] = 0.3 * rip * lit;
@@ -228,7 +230,7 @@ impl DeepReef {
                     cv[k] = sy * 2.3;
                     cw[k] = 0.5 * smooth(14.0, 26.0, d);
                 }
-                if y >= far_top(xf) && r < HZ + 6 {
+                if y >= far_top(xf) && y < (HZ + 6) as f32 {
                     mat[k] = FAR;
                     let s = (0.45 + 0.55 * fbm(xf * 0.15, y * 0.15, 2)) * (0.5 + 0.8 * (-(y - far_top(xf)) / 2.0).exp());
                     ar[k] = 0.06 * s;
@@ -238,7 +240,7 @@ impl DeepReef {
                     cw[k] = 0.0;
                 }
                 {
-                    let dx = xf + 0.5 - fan_c[0];
+                    let dx = xf - fan_c[0];
                     let dy = fan_c[1] - y;
                     let d = (dx * dx + dy * dy).sqrt();
                     let a = dx.atan2(dy);
@@ -260,7 +262,7 @@ impl DeepReef {
                     }
                 }
                 for &(bx, crest, hw, f0, kind) in &bommies {
-                    let u = (xf + 0.5 - bx) / hw;
+                    let u = (xf - bx) / hw;
                     let top = crest + u * u * u * u * hw * 0.5 - 1.6 * fbm(xf * 0.35, crest, 2);
                     if u.abs() < 1.1 && y >= top && y < crest + hw * 0.5 + 1.5 * fbm(xf * 0.3, crest + 5.0, 2) - 0.6 * u * u {
                         mat[k] = REEF;
@@ -279,15 +281,15 @@ impl DeepReef {
                 }
                 let tl = left_top(xf);
                 let tr = right_top(xf);
-                let top = if x < 100 { tl } else { tr };
-                if y >= top && (x < 87 || x > 147) {
+                let top = if xf < 100.0 { tl } else { tr };
+                if y >= top && (xf < 87.0 || xf > 147.0) {
                     mat[k] = REEF;
                     let below = y - top;
                     let n = fbm(xf * 0.18, y * 0.22, 4);
                     let lump = fbm(xf * 0.07, y * 0.1, 3);
                     let lump_up = fbm(xf * 0.07, (y - 1.5) * 0.1, 3);
                     let face = clamp01(0.5 + (lump_up - lump) * 14.0);
-                    let lit = (0.25 + 0.5 * face + 0.6 * (-below / 5.0).exp() + 0.14 * (n - 0.5)) * (0.55 + 0.45 * smooth(100.0, 40.0, r as f32));
+                    let lit = (0.25 + 0.5 * face + 0.6 * (-below / 5.0).exp() + 0.14 * (n - 0.5)) * (0.55 + 0.45 * smooth(100.0, 40.0, y));
                     let kind = ((fbm(xf * 0.06 + 11.0, y * 0.09, 3) * 7.0).floor() as usize) % 4;
                     let patch = fbm(xf * 0.12 + 4.0, y * 0.12, 3);
                     let living = (smooth(0.44, 0.56, patch) * smooth(7.0, 1.5, below))
@@ -301,13 +303,13 @@ impl DeepReef {
                     ar[k] = mix(rr, cr0, living) * lit;
                     ag[k] = mix(rg, cg0, living) * lit;
                     ab[k] = mix(rb, cb0, living) * lit;
-                    fog[k] = if x < 100 { 0.04 + 0.04 * smooth(0.0, 80.0, xf) } else { 0.08 };
+                    fog[k] = if xf < 100.0 { 0.04 + 0.04 * smooth(0.0, 80.0, xf) } else { 0.08 };
                     cu[k] = xf * 0.5;
                     cv[k] = y * 0.9;
                     cw[k] = 0.8 * (-below / 1.5).exp();
                 }
                 for &(dx0, dy0, dr, kind) in &domes {
-                    let dx = xf + 0.5 - dx0;
+                    let dx = xf - dx0;
                     let dy = y - dy0;
                     let d = (dx * dx + (dy * 1.25).powi(2)).sqrt();
                     if d < dr && dy < dr * 0.3 {
@@ -347,8 +349,10 @@ impl DeepReef {
                     } else {
                         0.0
                     };
-                    let x = (bx + lean * s + branch).round() as isize;
-                    let r = (base - s).round() as isize;
+                    let lx = bx + lean * s + branch;
+                    let ly = base - s;
+                    let x = (lx * SCALE).round() as isize;
+                    let r = (ly * SCALE).round() as isize;
                     if x >= 0 && x < W as isize && r >= 0 && r < H as isize {
                         let k = r as usize * W + x as usize;
                         mat[k] = REEF;
@@ -359,11 +363,11 @@ impl DeepReef {
                         ag[k] = cg0 * sh;
                         ab[k] = cb0 * sh;
                         fog[k] = 0.06;
-                        cu[k] = x as f32 * 0.5;
-                        cv[k] = r as f32 * 0.9;
+                        cu[k] = lx * 0.5;
+                        cv[k] = ly * 0.9;
                         cw[k] = 0.4;
                     }
-                    s += 0.5;
+                    s += 0.5 * INV_S;
                 }
             }
         }
@@ -403,8 +407,8 @@ impl DeepReef {
             });
         }
         let kelp = [
-            Kelp { bx: 14.0, base: 100, len: 96, sz: 3.5, ph: 0.0, haze: 0.0 },
-            Kelp { bx: 189.0, base: 100, len: 96, sz: 3.5, ph: 5.2, haze: 0.0 },
+            Kelp { bx: 14.0, base: H, len: (96.0 * SCALE) as usize, sz: 3.5, ph: 0.0, haze: 0.0 },
+            Kelp { bx: 189.0, base: H, len: (96.0 * SCALE) as usize, sz: 3.5, ph: 5.2, haze: 0.0 },
         ];
         let mut bubbles = Vec::new();
         for &(x0, y0, n) in &[(44.0f32, 52.0f32, 8usize), (168.0, 66.0, 7), (116.0, 96.0, 6)] {
@@ -421,8 +425,8 @@ impl DeepReef {
         let mut snow = Vec::with_capacity(90);
         for _ in 0..90 {
             snow.push(Snow {
-                x: rnd.next() * W as f32,
-                y: rnd.next() * H as f32,
+                x: rnd.next() * 200.0,
+                y: rnd.next() * 100.0,
                 sp: 0.3 + rnd.next() * 0.7,
                 ph: rnd.next() * 6.28,
                 b: 0.12 + rnd.next() * 0.22,
@@ -456,7 +460,7 @@ impl DeepReef {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn caus_at(&self, u: f32, v: f32) -> f32 {
         let u = u.rem_euclid(CT as f32);
         let v = v.rem_euclid(CT as f32);
@@ -488,31 +492,32 @@ impl DeepReef {
         let hx = SUNX + 1.6 * (t * 0.6).sin() + 0.8 * (t * 1.7 + 1.0).sin();
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
-            let depth_fade = (-(r as f32) / 30.0).exp() * smooth(0.0, 14.0, r as f32 + 6.0);
+            let y = (r as f32 + 0.5) * INV_S;
+            let depth_fade = (-y / 30.0).exp() * smooth(0.0, 14.0, y + 6.0);
             for x in 0..W {
                 let k = r * W + x;
+                let lx = (x as f32 + 0.5) * INV_S;
                 let mut rr = self.br[k];
                 let mut gg = self.bg[k];
                 let mut bb = self.bb[k];
                 let m = self.mat[k];
                 let ray = self.rays[self.ray_at[k] as usize] * depth_fade;
                 if m == NONE {
-                    if r < SURF as usize + 6 {
+                    if y < SURF + 6.0 {
                         let dist = SURF + 7.0 - y;
                         let q = 30.0 / dist;
-                        let a = self.caus_at(((x as f32 - 100.0) / dist) * 1.6 + t * 1.6, q * 6.0 + t * 0.8);
-                        let b2 = self.caus_at(((x as f32 - 100.0) / dist) * 1.2 - t * 1.1 + 31.0, q * 4.5 - t * 0.6 + 17.0);
+                        let a = self.caus_at(((lx - 100.0) / dist) * 1.6 + t * 1.6, q * 6.0 + t * 0.8);
+                        let b2 = self.caus_at(((lx - 100.0) / dist) * 1.2 - t * 1.1 + 31.0, q * 4.5 - t * 0.6 + 17.0);
                         let lit = smooth(SURF + 6.0, 0.0, y).powf(1.3);
                         let c = a.max(b2).powf(1.6);
-                        let nq = (x as f32 - hx) / 34.0;
+                        let nq = (lx - hx) / 34.0;
                         let near = (-nq * nq).exp();
                         let dim = 1.0 - lit * 0.7 * (1.0 - c);
                         rr *= dim;
                         gg *= dim;
                         bb *= dim;
                         let v = lit * c * (0.1 + 0.42 * near);
-                        let dx = x as f32 + 0.5 - hx;
+                        let dx = lx - hx;
                         let hot = (-((dx / 8.0).powi(2)) - (((y - 6.0) / 3.6).powi(2))).exp() * (1.0 + 0.3 * c);
                         let halo = (-((dx / 15.0).powi(2)) - (((y - 6.0) / 7.0).powi(2))).exp() * 0.3 * (0.6 + 0.6 * c);
                         rr += 0.55 * v + 0.9 * hot + 0.35 * halo;
@@ -570,8 +575,8 @@ impl DeepReef {
             let g0 = mix(0.018, 0.97, flash);
             let b0 = mix(0.026, 1.0, flash);
             for j in 0..2 {
-                let gx = (px - dx * j as f32 * 0.9).round() as isize;
-                let gy = (py - dy * j as f32 * 0.9).round() as isize;
+                let gx = ((px - dx * j as f32 * 0.9) * SCALE).round() as isize;
+                let gy = ((py - dy * j as f32 * 0.9) * SCALE).round() as isize;
                 if gx >= 0 && gx < W as isize && gy >= 0 && gy < H as isize {
                     let k = gy as usize * W + gx as usize;
                     let a = if j == 0 { 1.0 } else { 0.85 };
@@ -593,27 +598,28 @@ impl DeepReef {
                     + lean;
                 let x = kp.bx + bend;
                 let stem = 0.8 + 0.4 * kp.sz * (1.0 - s01);
-                let beat = s01 * kp.len as f32 * 0.32 + kp.ph;
+                let beat = s01 * (kp.len as f32 * INV_S) * 0.32 + kp.ph;
                 let lobe_l = beat.sin().max(0.0).powf(1.2) * kp.sz * 2.3 * (1.0 - 0.35 * s01);
                 let lobe_r = (-beat.sin()).max(0.0).powf(1.2) * kp.sz * 2.3 * (1.0 - 0.35 * s01);
                 let drag = (t * 0.55 + kp.ph - s01 * 4.2).cos() * 0.8 * kp.sz;
                 let x0 = x - stem - lobe_l + drag.min(0.0);
                 let x1 = x + stem + lobe_r + drag.max(0.0);
-                let xr = (x.round() as isize).clamp(0, (W - 1) as isize) as usize;
-                let ray = self.rays[self.ray_at[r * W + xr] as usize] * (-(r as f32) / 30.0).exp();
+                let xr = ((x * SCALE).round() as isize).clamp(0, (W - 1) as isize) as usize;
+                let ray = self.rays[self.ray_at[r * W + xr] as usize] * (-(r as f32 * INV_S) / 30.0).exp();
                 let lit = smooth(0.3, 0.6, ray);
-                let xa = x0.round() as isize;
-                let xb = x1.round() as isize;
+                let xa = (x0 * SCALE).round() as isize;
+                let xb = (x1 * SCALE).round() as isize;
                 for xx in xa..=xb {
                     if xx < 0 || xx >= W as isize {
                         continue;
                     }
                     let xu = xx as usize;
                     let k = r * W + xu;
+                    let lx = (xu as f32 + 0.5) * INV_S;
                     let sun = if side > 0.0 { xx == xb } else { xx == xa };
                     let rim = xx == xa || xx == xb;
-                    let blade = if (xx as f32 - x).abs() > stem { 1.0 } else { 0.0 };
-                    let through = blade * 0.12 * smooth(0.0, 1.0, (xx as f32 - x).abs() - stem) * (0.5 + 0.5 * hash((xx * 7) as i32, (r * 3) as i32));
+                    let blade = if (lx - x).abs() > stem { 1.0 } else { 0.0 };
+                    let through = blade * 0.12 * smooth(0.0, 1.0, (lx - x).abs() - stem) * (0.5 + 0.5 * hash((xx * 7) as i32, (r * 3) as i32));
                     let g = 0.02 + through + if rim { 0.16 } else { 0.0 } + if sun { 0.34 + 0.66 * lit * (0.4 + 0.6 * blade) } else { 0.0 };
                     self.cr[k] = mix(0.62 * g, self.wr[k], kp.haze);
                     self.cg[k] = mix(0.58 * g, self.wg[k], kp.haze);
@@ -629,8 +635,8 @@ impl DeepReef {
             let y = b.y0 - p * span;
             let x = b.x0 + (y * 0.35 + b.w).sin() * 1.2 + p * 3.0;
             let v = 0.55 + 0.45 * p;
-            let xi = x.round() as isize;
-            let ri = y.round() as isize;
+            let xi = (x * SCALE).round() as isize;
+            let ri = (y * SCALE).round() as isize;
             if xi >= 0 && xi < W as isize && ri >= 0 && ri < H as isize {
                 let k = ri as usize * W + xi as usize;
                 self.cr[k] += 0.7 * v;
@@ -640,10 +646,10 @@ impl DeepReef {
         }
 
         for s in &self.snow {
-            let x = (s.x + t * s.sp + 2.0 * (t * 0.3 + s.ph).sin()).rem_euclid(W as f32);
-            let y = (s.y + t * s.sp * 0.4).rem_euclid(H as f32);
-            let xi = x.floor() as usize;
-            let ri = y.floor() as usize;
+            let x = (s.x + t * s.sp + 2.0 * (t * 0.3 + s.ph).sin()).rem_euclid(200.0);
+            let y = (s.y + t * s.sp * 0.4).rem_euclid(100.0);
+            let xi = (x * SCALE).floor() as usize;
+            let ri = (y * SCALE).floor() as usize;
             if xi < W && ri < H {
                 let k = ri * W + xi;
                 self.cr[k] += s.b * 0.7;

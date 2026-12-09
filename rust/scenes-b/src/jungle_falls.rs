@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W,
 };
 
 const POOL: f32 = 80.0;
@@ -105,10 +105,10 @@ impl JungleFalls {
         let mut spray = vec![0.0f32; N];
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let px = x as f32 + 0.5;
+                let px = (x as f32 + 0.5) * INV_S;
                 let ct = ctop(px);
                 if y < crown(px) {
                     mat[k] = SKY;
@@ -155,7 +155,7 @@ impl JungleFalls {
 
                 for layer in 0..3 {
                     let in_l = px < edge(y, layer, 0) && y > canopy(px, layer, 0);
-                    let in_r = (W as f32 - px) < edge(y, layer, 1) && y > canopy(W as f32 - px, layer, 1);
+                    let in_r = (200.0 - px) < edge(y, layer, 1) && y > canopy(200.0 - px, layer, 1);
                     if !in_l && !in_r {
                         continue;
                     }
@@ -175,17 +175,17 @@ impl JungleFalls {
         }
 
         let stamp = |mat: &mut [u8], depth: &mut [u8], shade: &mut [f32], cx: f32, cy: f32, rad: f32, s: f32| {
-            let y0 = (cy - rad).floor() as i32;
-            let y1 = (cy + rad) as i32;
-            let x0 = (cx - rad).floor() as i32;
-            let x1 = (cx + rad) as i32;
+            let y0 = ((cy - rad) * SCALE).floor() as i32;
+            let y1 = ((cy + rad) * SCALE).ceil() as i32;
+            let x0 = ((cx - rad) * SCALE).floor() as i32;
+            let x1 = ((cx + rad) * SCALE).ceil() as i32;
             for yy in y0..=y1 {
                 for xx in x0..=x1 {
                     if xx < 0 || xx >= W as i32 || yy < 0 || yy >= H as i32 {
                         continue;
                     }
-                    let ox = xx as f32 + 0.5 - cx;
-                    let oy = yy as f32 + 0.5 - cy;
+                    let ox = (xx as f32 + 0.5) * INV_S - cx;
+                    let oy = (yy as f32 + 0.5) * INV_S - cy;
                     if ox * ox + oy * oy > rad * rad + 0.15 {
                         continue;
                     }
@@ -200,7 +200,7 @@ impl JungleFalls {
         let frond = |mat: &mut [u8], depth: &mut [u8], shade: &mut [f32], x0: f32, y0: f32, ang: f32, len: f32, droop: f32, seed: i32| {
             let dx = ang.cos();
             let dy = ang.sin();
-            let steps = (len * 2.0).ceil() as i32;
+            let steps = (len * 3.0).ceil() as i32;
             for i in 0..=steps {
                 let s = i as f32 / steps as f32;
                 let x = x0 + dx * len * s;
@@ -229,19 +229,19 @@ impl JungleFalls {
         };
 
         let palm = |mat: &mut [u8], depth: &mut [u8], shade: &mut [f32], rx: f32, ry: f32, qx: f32, qy: f32, kx: f32, ky: f32, seed: i32| {
-            for i in 0..=240 {
-                let s = i as f32 / 240.0;
+            for i in 0..=360 {
+                let s = i as f32 / 360.0;
                 let omt = 1.0 - s;
                 let x = omt * omt * rx + 2.0 * omt * s * qx + s * s * kx;
                 let y = omt * omt * ry + 2.0 * omt * s * qy + s * s * ky;
                 let rad = 2.8 - 1.2 * s;
-                for yy in (y - rad).floor() as i32..=(y + rad) as i32 {
-                    for xx in (x - rad).floor() as i32..=(x + rad) as i32 {
+                for yy in ((y - rad) * SCALE).floor() as i32..=((y + rad) * SCALE).ceil() as i32 {
+                    for xx in ((x - rad) * SCALE).floor() as i32..=((x + rad) * SCALE).ceil() as i32 {
                         if xx < 0 || xx >= W as i32 || yy < 0 || yy >= H as i32 {
                             continue;
                         }
-                        let ox = xx as f32 + 0.5 - x;
-                        let oy = yy as f32 + 0.5 - y;
+                        let ox = (xx as f32 + 0.5) * INV_S - x;
+                        let oy = (yy as f32 + 0.5) * INV_S - y;
                         if ox * ox + oy * oy > rad * rad {
                             continue;
                         }
@@ -286,12 +286,17 @@ impl JungleFalls {
             if (x - 100.0).abs() < 12.0 {
                 continue;
             }
-            vines.push((x, ctop(x).floor() as i32 - 1, (14.0 + 26.0 * hash(i, 3)) as i32, hash(i, 4) * 6.28));
+            vines.push((
+                x,
+                (ctop(x) * SCALE).floor() as i32 - 1,
+                ((14.0 + 26.0 * hash(i, 3)) * SCALE) as i32,
+                hash(i, 4) * 6.28,
+            ));
         }
 
         let mut haze = vec![0.0f32; N];
         for k in 0..N {
-            haze[k] = fbm_p((k % W) as f32 * 0.04, (k / W) as f32 * 0.1, 3, 0.0);
+            haze[k] = fbm_p(((k % W) as f32 + 0.5) * INV_S * 0.04, ((k / W) as f32 + 0.5) * INV_S * 0.1, 3, 0.0);
         }
 
         Self {
@@ -318,7 +323,8 @@ impl JungleFalls {
             for i in 0..len {
                 let s = i as f32 / len as f32;
                 let r = top + i;
-                let x = (vx - 0.5 + 0.9 * s * s * (t * 0.9 + ph).sin() + 1.5 * (i as f32 * 0.15 + ph).sin()).round() as i32;
+                let x_log = vx - 0.5 + 0.9 * s * s * (t * 0.9 + ph).sin() + 1.5 * ((i as f32 * INV_S) * 0.15 + ph).sin();
+                let x = (x_log * SCALE).round() as i32;
                 if x < 0 || x >= W as i32 || r < 0 || r >= H as i32 {
                     continue;
                 }
@@ -338,10 +344,10 @@ impl JungleFalls {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let px = x as f32 + 0.5;
+                let px = (x as f32 + 0.5) * INV_S;
                 let mut m = self.mat[k];
                 let mut cr = 0.0f32;
                 let mut cg = 0.0f32;
@@ -413,7 +419,7 @@ impl JungleFalls {
                         air = 0.5;
                     }
                     WATER => {
-                        let v = (y - POOL) / (H as f32 - POOL);
+                        let v = (y - POOL) / (100.0 - POOL);
                         let dx = (px - BASE_X) / 1.6;
                         let dy = (y - POOL) * 3.2;
                         let d = (dx * dx + dy * dy).sqrt();
@@ -433,7 +439,7 @@ impl JungleFalls {
                         let mut boil = 0.0f32;
                         for &[_, _, _, c1, _, w1] in &FALLS {
                             let rd = (px - c1) / (w1 * 0.9);
-                            let refl = (-rd * rd).exp() * wob * smooth(H as f32, POOL + 4.0, y);
+                            let refl = (-rd * rd).exp() * wob * smooth(100.0, POOL + 4.0, y);
                             cr += 0.25 * refl;
                             cg += 0.28 * refl;
                             cb += 0.28 * refl;
@@ -523,7 +529,7 @@ impl JungleFalls {
                 }
 
                 let si = ((px - 0.62 * y + 70.0) as i32).clamp(0, 279) as usize;
-                let sh = self.shafts[si] * smooth(H as f32, 10.0, y) * air * 0.75;
+                let sh = self.shafts[si] * smooth(100.0, 10.0, y) * air * 0.75;
                 cr = mix(cr, 1.0, sh * 0.9);
                 cg = mix(cg, 0.94, sh * 0.85);
                 cb = mix(cb, 0.7, sh * 0.7);
@@ -556,17 +562,17 @@ impl JungleFalls {
             let bx = -30.0 + ph * 270.0 - bf * 24.0;
             let by = 29.0 + bf * 6.0 + 2.5 * (ph * std::f32::consts::PI * 4.0 + bf).sin();
             let flap = (t * 7.0 + bf * 2.1).sin();
-            let r0 = (by - 10.0).floor() as i32;
-            let r1 = (by + 10.0) as i32;
-            let x0 = (bx - 18.0).floor() as i32;
-            let x1 = (bx + 8.0) as i32;
+            let r0 = ((by - 10.0) * SCALE).floor() as i32;
+            let r1 = ((by + 10.0) * SCALE).ceil() as i32;
+            let x0 = ((bx - 18.0) * SCALE).floor() as i32;
+            let x1 = ((bx + 8.0) * SCALE).ceil() as i32;
             for r in r0..=r1 {
                 for x in x0..=x1 {
                     if x < 0 || x >= W as i32 || r < 0 || r >= H as i32 {
                         continue;
                     }
-                    let lx = x as f32 + 0.5 - bx;
-                    let ly = r as f32 + 0.5 - by;
+                    let lx = (x as f32 + 0.5) * INV_S - bx;
+                    let ly = (r as f32 + 0.5) * INV_S - by;
                     let mut c: i32 = -1;
                     let tl = -lx - 4.0;
                     if tl > 0.0 && tl < 13.0 && (ly - tl * 0.1).abs() < 1.3 * (1.0 - tl / 14.0) {

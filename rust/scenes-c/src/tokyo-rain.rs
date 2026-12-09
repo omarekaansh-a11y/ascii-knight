@@ -1,16 +1,19 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, PI, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, PI,
+    SCALE, W,
 };
 
+const LOG_W: f32 = 200.0;
+const LOG_H: f32 = 100.0;
 const VX: f32 = 100.0;
-const HY: usize = 50;
+const HY: usize = 75;
 const HY_F: f32 = 50.0;
 const F: f32 = 46.0;
 const EYE: f32 = 1.5;
 const HALF: f32 = 3.2;
 const THICK: f32 = 0.3;
 const ZF: f32 = 17.0;
-const EXT: usize = 70;
+const EXT: usize = 105;
 const XH: usize = H + EXT;
 const CW: usize = 400;
 
@@ -237,30 +240,31 @@ fn blur(src: &[f32], rad: usize, passes: usize) -> Vec<f32> {
 }
 
 fn glow_pass(e: &[f32]) -> Vec<f32> {
-    let mut a = blur(e, 2, 2);
-    let b = blur(e, 6, 3);
-    let c = blur(e, 20, 2);
+    let mut a = blur(e, 3, 2);
+    let b = blur(e, 9, 3);
+    let c = blur(e, 30, 2);
     for k in 0..N {
         a[k] = a[k] * 0.5 + b[k] + c[k] * 0.22;
     }
     a
 }
 
+#[inline(always)]
 fn draw_lantern<F: FnMut(usize, f32, f32, f32)>(li: usize, swing: f32, mut put: F) {
     let [s, lx, lh, _] = LANTERNS[li];
     let xc = VX + lx * s;
     let yc = HY_F - (lh - EYE) * s;
     let top = HY_F - (lh + 0.62 - EYE) * s;
-    let r0 = top.floor().max(0.0) as usize;
-    let r1 = ((yc + 0.48 * s).ceil() as usize).min(H);
-    let x0 = (xc - 0.36 * s - 1.0).floor().max(0.0) as usize;
-    let x1 = ((xc + 0.36 * s + 1.0).ceil() as usize).min(W - 1);
+    let r0 = (top * SCALE).floor().max(0.0) as usize;
+    let r1 = (((yc + 0.48 * s) * SCALE).ceil() as usize).min(H);
+    let x0 = ((xc - 0.36 * s - 1.0) * SCALE).floor().max(0.0) as usize;
+    let x1 = (((xc + 0.36 * s + 1.0) * SCALE).ceil() as usize).min(W - 1);
     for r in r0..r1 {
-        let y = r as f32 + 0.5;
+        let y = (r as f32 + 0.5) * INV_S;
         let v = (yc - y) / s;
         let off = swing * (0.62 - v);
         for x in x0..=x1 {
-            let u = (x as f32 + 0.5 - xc) / s - off;
+            let u = ((x as f32 + 0.5) * INV_S - xc) / s - off;
             let k = r * W + x;
             if v > 0.44 {
                 if u.abs() < 0.5 / s {
@@ -381,7 +385,7 @@ impl TokyoRain {
         let mut tank_col = vec![0u8; W];
 
         for x in 0..W {
-            let xc = x as f32 + 0.5;
+            let xc = (x as f32 + 0.5) * INV_S;
             let side = if xc < VX { -1.0f32 } else { 1.0f32 };
             let list: &[[f32; 4]] = if side < 0.0 { &LEFT } else { &RIGHT };
             let s0 = (xc - VX).abs() / HALF;
@@ -412,17 +416,17 @@ impl TokyoRain {
         }
         for &[ms, at, e] in &MASTS {
             let s = F / at;
-            let x = (VX + ms * HALF * s).floor() as usize;
+            let x = ((VX + ms * HALF * s) * SCALE).floor() as usize;
             if x < W {
                 roof_y[x] = roof_y[x].min(bare_y[x] - e * s);
             }
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let side = if xc < VX { -1i32 } else { 1 };
                 if y >= base_y[x] {
                     mat[k] = ROAD as u8;
@@ -626,32 +630,33 @@ impl TokyoRain {
         }
 
         for k in 0..N {
-            let x = (k % W) as f32;
-            let y = (k / W) as f32 + 0.5;
+            let x = ((k % W) as f32 + 0.5) * INV_S;
+            let y = ((k / W) as f32 + 0.5) * INV_S;
             let v = clamp01(y / HY_F);
-            let glow = end_glow(x + 0.5, y);
+            let glow = end_glow(x, y);
             let v16 = v.powf(1.6);
             sr[k] = 0.11 + 0.16 * v16 + glow * END_COL[0];
             sg[k] = 0.08 + 0.08 * v16 + glow * END_COL[1];
             sb[k] = 0.24 + 0.16 * v16 + glow * END_COL[2];
         }
 
-        let tower_top = 15usize;
-        for r in 8..38 {
-            for x in 96..=103 {
+        for r in 12..57 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in 144..=155 {
+                let xc = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 if mat[k] != SKY as u8 {
                     continue;
                 }
-                let spire = x == 99 || x == 100;
-                if r < tower_top && !(spire && r >= 9) {
+                let spire = (xc - 100.0).abs() < 1.0;
+                if y < 15.0 && !(spire && y >= 9.0) {
                     continue;
                 }
                 mat[k] = TOWER as u8;
                 s_arr[k] = 0.05;
-                if r < tower_top {
+                if y < 15.0 {
                     emit(&mut er, &mut eg, &mut eb, &mut ar, &mut ag, &mut ab, k, 0.015, 0.012, 0.025);
-                } else if r < tower_top + 2 {
+                } else if y < 17.0 {
                     emit(&mut er, &mut eg, &mut eb, &mut ar, &mut ag, &mut ab, k, 0.42, 0.36, 0.5);
                 } else {
                     let lit = (x & 1) == 0 && (r & 1) == 1 && hash(x as i32, r as i32 + 5) < 0.45;
@@ -671,25 +676,26 @@ impl TokyoRain {
             let yt = HY_F - (top - EYE) * s;
             let yb = HY_F + EYE * s;
             let arm = top - 0.45;
-            let r0 = (yt - 3.0).floor().max(0.0) as usize;
-            let r1 = (yb.ceil() as usize).min(H);
-            let x0 = (xc - 0.9 * s).floor().max(0.0) as usize;
-            let x1 = ((xc + 0.9 * s).ceil() as usize).min(W);
+            let r0 = ((yt - 3.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = ((yb * SCALE).ceil() as usize).min(H);
+            let x0 = ((xc - 0.9 * s) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((xc + 0.9 * s) * SCALE).ceil() as usize).min(W);
             for r in r0..r1 {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let h = EYE + (HY_F - y) / s;
                 for x in x0..x1 {
+                    let px_cell = (x as f32 + 0.5) * INV_S;
                     let k = r * W + x;
                     if s_arr[k] >= s {
                         continue;
                     }
                     let mut cov = if h <= top && h >= 0.0 {
-                        clamp01((x as f32 + 1.0).min(xc + hw) - (x as f32).max(xc - hw))
+                        clamp01(((px_cell + 0.5 * INV_S).min(xc + hw) - (px_cell - 0.5 * INV_S).max(xc - hw)) * SCALE)
                     } else {
                         0.0
                     };
-                    let on_arm = (h - arm).abs() < (0.5 / s).max(0.06) && (x as f32 + 0.5 - xc).abs() < 0.65 * s;
-                    let can = p == 1 && h > 6.4 && h < 7.5 && x as f32 + 0.5 - xc > 0.0 && x as f32 + 0.5 - xc < 0.45 * s;
+                    let on_arm = (h - arm).abs() < (0.5 / s).max(0.06) && (px_cell - xc).abs() < 0.65 * s;
+                    let can = p == 1 && h > 6.4 && h < 7.5 && px_cell - xc > 0.0 && px_cell - xc < 0.45 * s;
                     if on_arm || can {
                         cov = cov.max(if can { 1.0 } else { clamp01(0.12 * s) });
                     }
@@ -698,7 +704,7 @@ impl TokyoRain {
                     }
                     let (mut cr, mut cg, mut cb) = (0.36f32, 0.36f32, 0.4f32);
                     if p == 0 {
-                        let u = (x as f32 + 0.5 - xc) / hw;
+                        let u = (px_cell - xc) / hw;
                         let round = 0.55 + 0.45 * clamp01(1.0 - u * u).sqrt();
                         cr *= round;
                         cg *= round;
@@ -761,19 +767,21 @@ impl TokyoRain {
                 let sx = VX + wx * s;
                 let sy = HY_F - (wh - EYE) * s;
                 if i > 0 {
-                    let minx = (px.min(sx) - 1.0).floor().max(0.0) as usize;
-                    let maxx = ((px.max(sx) + 1.0).ceil() as usize).min(W - 1);
-                    let miny = (py.min(sy) - 1.0).floor().max(0.0) as usize;
-                    let maxy = ((py.max(sy) + 1.0).ceil() as usize).min(H - 1);
+                    let minx = ((px.min(sx) - 1.0) * SCALE).floor().max(0.0) as usize;
+                    let maxx = (((px.max(sx) + 1.0) * SCALE).ceil() as usize).min(W - 1);
+                    let miny = ((py.min(sy) - 1.0) * SCALE).floor().max(0.0) as usize;
+                    let maxy = (((py.max(sy) + 1.0) * SCALE).ceil() as usize).min(H - 1);
                     let dx = sx - px;
                     let dy = sy - py;
                     let len2 = (dx * dx + dy * dy).max(1e-6);
                     for r in miny..=maxy {
+                        let y = (r as f32 + 0.5) * INV_S;
                         for x in minx..=maxx {
                             let k = r * W + x;
-                            let kk = clamp01(((x as f32 + 0.5 - px) * dx + (r as f32 + 0.5 - py) * dy) / len2);
-                            let ex = px + dx * kk - x as f32 - 0.5;
-                            let ey = py + dy * kk - r as f32 - 0.5;
+                            let xc = (x as f32 + 0.5) * INV_S;
+                            let kk = clamp01(((xc - px) * dx + (y - py) * dy) / len2);
+                            let ex = px + dx * kk - xc;
+                            let ey = py + dy * kk - y;
                             let cov = clamp01(1.15 - ex.hypot(ey) * 1.5) * 0.9;
                             let s2 = mix(ps, s, kk);
                             if cov < 0.05 || s_arr[k] >= s2 {
@@ -819,11 +827,11 @@ impl TokyoRain {
                 [0.85, 0.2, 0.6],
             ];
             for r in 0..H {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let h0 = EYE + (HY_F - y) / s;
-                for x in 40..80 {
+                for x in 60..120 {
                     let k = r * W + x;
-                    let xc = x as f32 + 0.5;
+                    let xc = (x as f32 + 0.5) * INV_S;
                     let u = (xc - VX) / s + 3.15;
                     if u >= 0.0 && u <= 0.95 && h0 >= 0.0 && h0 <= 1.83 && s_arr[k] < s {
                         mat[k] = VEND as u8;
@@ -883,16 +891,16 @@ impl TokyoRain {
             }
             let xin = VX - 2.2 * s;
             let xend = VX - 2.2 * s2;
-            let x0 = (xin.floor() as i32).max(0) as usize;
-            let x1 = (xend.ceil() as usize).min(W);
+            let x0 = ((xin * SCALE).floor() as i32).max(0) as usize;
+            let x1 = ((xend * SCALE).ceil() as usize).min(W);
             for x in x0..x1 {
-                let sc = (VX - x as f32 - 0.5) / 2.2;
+                let sc = (VX - (x as f32 + 0.5) * INV_S) / 2.2;
                 if sc > s || sc < s2 {
                     continue;
                 }
                 let along = (F / sc - F / s) / 0.7;
                 for r in 0..H {
-                    let y = r as f32 + 0.5;
+                    let y = (r as f32 + 0.5) * INV_S;
                     let h = EYE + (HY_F - y) / sc;
                     let k = r * W + x;
                     if h < 0.0 || h > 1.83 || s_arr[k] >= sc {
@@ -930,22 +938,27 @@ impl TokyoRain {
             let gx = x0 + ((w - 5 * g) / 2);
             let pale = [mix(hue[0], 1.0, 0.32), mix(hue[1], 1.0, 0.32), mix(hue[2], 1.0, 0.32)];
             let mut ring = 0usize;
-            for r in y0.max(0)..y1.min(H as i32) {
-                for x in x0.max(0)..x1.min(W as i32) {
+            let py0 = ((y0 as f32 * SCALE).floor() as i32).max(0);
+            let py1 = ((y1 as f32 * SCALE).ceil() as i32).min(H as i32);
+            let px0 = ((x0 as f32 * SCALE).floor() as i32).max(0);
+            let px1 = ((x1 as f32 * SCALE).ceil() as i32).min(W as i32);
+            for r in py0..py1 {
+                let ly_f = (r as f32 + 0.5) * INV_S;
+                for x in px0..px1 {
                     let k = r as usize * W + x as usize;
                     if s_arr[k] >= s {
                         continue;
                     }
-                    let i = x - x0;
-                    let j = r - y0;
-                    let jb = y1 - 1 - r;
-                    let edge = i == 0 || i == w - 1 || j == 0 || jb == 0;
+                    let lx_f = (x as f32 + 0.5) * INV_S;
+                    let i = (lx_f - x0 as f32).floor() as i32;
+                    let j = (ly_f - y0 as f32).floor() as i32;
+                    let edge = x == px0 || x == px1 - 1 || r == py0 || r == py1 - 1;
                     let mut stroke = false;
                     let mut gi = -1i32;
                     if g > 0 {
                         gi = (j - m).div_euclid(step);
                         let gr_p = j - m - gi * step;
-                        let gc_p = x - gx;
+                        let gc_p = (lx_f - gx as f32).floor() as i32;
                         if gi >= 0 && gi < n && gr_p >= 0 && gr_p < 5 * g && gc_p >= 0 && gc_p < 5 * g {
                             let glyph = font_glyph(sg_def.text[gi as usize]);
                             stroke = glyph[((gr_p / g) * 6 + (gc_p / g)) as usize] == b'#';
@@ -979,7 +992,7 @@ impl TokyoRain {
                         }
                     } else {
                         if edge {
-                            if (i + j) % 2 == 0 {
+                            if (x - px0 + r - py0) % 2 == 0 {
                                 bulbs.push((k, ring));
                                 ring += 1;
                             }
@@ -1008,19 +1021,19 @@ impl TokyoRain {
             let xend = VX + xw_in * s2;
             let hb = EYE + (HY_F - y1 as f32) / s;
             let ht = EYE + (HY_F - y0 as f32) / s;
-            let lo = xin.min(xend).floor().max(0.0) as usize;
-            let hi = (xin.max(xend).ceil() as usize).min(W);
+            let lo = (xin.min(xend) * SCALE).floor().max(0.0) as usize;
+            let hi = ((xin.max(xend) * SCALE).ceil() as usize).min(W);
             for x in lo..hi {
-                let sc = (x as f32 + 0.5 - VX) / xw_in;
+                let sc = ((x as f32 + 0.5) * INV_S - VX) / xw_in;
                 if sc > s || sc < s2 {
                     continue;
                 }
                 let yt = HY_F - (ht - EYE) * sc;
                 let yb = HY_F - (hb - EYE) * sc;
-                let r0 = yt.floor().max(0.0) as usize;
-                let r1 = (yb.ceil() as usize).min(H);
+                let r0 = (yt * SCALE).floor().max(0.0) as usize;
+                let r1 = ((yb * SCALE).ceil() as usize).min(H);
                 for r in r0..r1 {
-                    let y = r as f32 + 0.5;
+                    let y = (r as f32 + 0.5) * INV_S;
                     let k = r * W + x;
                     if y < yt || y >= yb || s_arr[k] >= sc {
                         continue;
@@ -1049,10 +1062,10 @@ impl TokyoRain {
 
         {
             let s = 18.0f32;
-            let y0 = (HY_F + (EYE - 0.14) * s).round().max(0.0) as usize;
-            let y1 = ((HY_F + EYE * s).round() as usize).min(H);
+            let y0 = ((HY_F + (EYE - 0.14) * s) * SCALE).round().max(0.0) as usize;
+            let y1 = (((HY_F + EYE * s) * SCALE).round() as usize).min(H);
             for &xw in &[2.1f32, 2.4] {
-                let x = (VX + xw * s).floor() as usize;
+                let x = ((VX + xw * s) * SCALE).floor() as usize;
                 for r in y0..y1 {
                     let k = r * W + x;
                     if s_arr[k] < s {
@@ -1088,9 +1101,9 @@ impl TokyoRain {
             } else {
                 0.0
             };
-            let x = (k % W) as f32;
-            let y = (k / W) as f32 + 0.5;
-            let g = end_glow(x + 0.5, y) * 1.1;
+            let x = ((k % W) as f32 + 0.5) * INV_S;
+            let y = ((k / W) as f32 + 0.5) * INV_S;
+            let g = end_glow(x, y) * 1.1;
             hzr[k] = 0.1 + g * END_COL[0];
             hzg[k] = 0.07 + g * END_COL[1];
             hzb[k] = 0.16 + g * END_COL[2];
@@ -1154,7 +1167,7 @@ impl TokyoRain {
                 let x = k % W;
                 let r = k / W;
                 let s = s_arr[k];
-                let rr = (2.0 * HY_F + 2.0 * EYE * s - r as f32 - 0.5).floor() as i32;
+                let rr = ((2.0 * HY_F + 2.0 * EYE * s) * SCALE - r as f32 - 0.5).floor() as i32;
                 if rr < HY as i32 || rr >= XH as i32 || (rr < H as i32 && mat[rr as usize * W + x] != ROAD as u8) {
                     continue;
                 }
@@ -1207,8 +1220,8 @@ impl TokyoRain {
                     if mat[q] != ROAD as u8 {
                         continue;
                     }
-                    let y = r as f32 + 0.5;
-                    let fres = 0.45 + 0.55 * smooth(H as f32 + 6.0, HY_F + 3.0, y);
+                    let y = (r as f32 + 0.5) * INV_S;
+                    let fres = 0.45 + 0.55 * smooth(LOG_H + 6.0, HY_F + 3.0, y);
                     rr[q] = (xr[q] * 0.35 + dr * 0.5 + up_r[r] * 1.1) * fres;
                     rg[q] = (xg[q] * 0.35 + dg * 0.5 + up_g[r] * 1.1) * fres;
                     rb[q] = (xb[q] * 0.35 + db * 0.5 + up_b[r] * 1.1) * fres;
@@ -1272,7 +1285,7 @@ impl TokyoRain {
                 continue;
             }
             let s = s_arr[k];
-            let d = ((k % W) as f32 + 0.5 - VX).abs();
+            let d = (((k % W) as f32 + 0.5) * INV_S - VX).abs();
             let path = (-(d / (1.4 + 0.36 * s)).powf(1.6)).exp() * (0.16 + 0.7 * (-s / 12.0).exp());
             rr[k] += path * END_COL[0];
             rg[k] += path * END_COL[1];
@@ -1291,8 +1304,9 @@ impl TokyoRain {
 
         let mut cloud = vec![0.0f32; CW * HY];
         for r in 0..HY {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
-                cloud[r * CW + x] = fbm_wrap(x as f32 * 0.03, r as f32 * 0.09, 4, (CW as f32 * 0.03) as i32, 0);
+                cloud[r * CW + x] = fbm_wrap(x as f32 * 0.03, y * 0.09, 4, (CW as f32 * 0.03) as i32, 0);
             }
         }
 
@@ -1306,8 +1320,8 @@ impl TokyoRain {
             for i in 0..count {
                 let s = (i * 7 + li * 1001) as i32;
                 drops.push(Drop {
-                    x0: hash(s, 1) * (W as f32 + 30.0) - 20.0,
-                    y0: hash(s, 2) * (H + len + 6) as f32,
+                    x0: hash(s, 1) * (LOG_W + 30.0) - 20.0,
+                    y0: hash(s, 2) * (LOG_H + len as f32 + 6.0),
                     v: v * (0.85 + 0.3 * hash(s, 3)),
                     len,
                     b: b * (0.75 + 0.5 * hash(s, 4)),
@@ -1400,9 +1414,9 @@ impl TokyoRain {
 
         let drift = t * 0.9;
         for &k in &self.sky_k {
-            let x = k % W;
+            let x = (k % W) as f32;
             let r = k / W;
-            let sx = x as f32 + drift;
+            let sx = (x + 0.5) * INV_S + drift;
             let ix_f = sx.floor();
             let fx = sx - ix_f;
             let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
@@ -1434,21 +1448,22 @@ impl TokyoRain {
         let fy = HY_F + EYE * fs;
         let fz = fs * 1.12;
         let seen = wk_fade * smooth(3.5, 2.7, wk_xw);
-        let bx0 = (fx - 0.62 * fz - 1.0).floor().max(0.0) as usize;
-        let bx1 = ((fx + 0.62 * fz + 1.0).ceil() as usize).min(W - 1);
+        let bx0 = ((fx - 0.62 * fz - 1.0) * SCALE).floor().max(0.0) as usize;
+        let bx1 = (((fx + 0.62 * fz + 1.0) * SCALE).ceil() as usize).min(W - 1);
 
         for &k in &self.road_k {
             let x = k % W;
             let r = k / W;
-            let y = r as f32 + 0.5;
-            let v = (y - HY_F) / (H - HY) as f32;
-            let wob = (noise(x as f32 * 0.07 + 7.0, y * 0.55 - t * 0.9) - 0.5) * (0.6 + 4.0 * v)
-                + (noise(x as f32 * 0.3, y * 1.3 - t * 2.1) - 0.5) * (0.3 + 1.2 * v);
-            let sx = (x as f32 + wob).clamp(0.0, W as f32 - 1.001);
+            let px = (x as f32 + 0.5) * INV_S;
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = (y - HY_F) / (LOG_H - HY_F);
+            let wob = (noise(px * 0.07 + 7.0, y * 0.55 - t * 0.9) - 0.5) * (0.6 + 4.0 * v)
+                + (noise(px * 0.3, y * 1.3 - t * 2.1) - 0.5) * (0.3 + 1.2 * v);
+            let sx = ((px + wob) * SCALE).clamp(0.0, W as f32 - 1.001);
             let sx_i = sx as usize;
             let j = r * W + sx_i;
             let f = sx - sx_i as f32;
-            let dash = 0.3 + smooth(0.3, 0.65, noise(x as f32 * 0.09 + 3.0, y * (0.7 + 0.5 * v) - t * 1.5));
+            let dash = 0.3 + smooth(0.3, 0.65, noise(px * 0.09 + 3.0, y * (0.7 + 0.5 * v) - t * 1.5));
             let mut rr = self.rr[j] + (self.rr[j + 1] - self.rr[j]) * f;
             let mut rg = self.rg[j] + (self.rg[j + 1] - self.rg[j]) * f;
             let mut rb = self.rb[j] + (self.rb[j + 1] - self.rb[j]) * f;
@@ -1466,7 +1481,7 @@ impl TokyoRain {
             }
             let mut a = dash * self.wet[k];
             if seen > 0.0 && x >= bx0 && x <= bx1 && y > fy && y < fy + 2.3 * fz {
-                if walker_shape((x as f32 + 0.5 - fx) / fz, (y - fy) / fz, wk_ph) != 0 {
+                if walker_shape((px - fx) / fz, (y - fy) / fz, wk_ph) != 0 {
                     a *= 1.0 - 0.8 * seen;
                 }
             }
@@ -1506,7 +1521,7 @@ impl TokyoRain {
         {
             let c = t.rem_euclid(24.0);
             let lamp = if c < 14.0 { 0 } else if c < 17.0 { 1 } else { 2 };
-            let k = 41 * W + 99 + lamp;
+            let k = 61 * W + 148 + lamp;
             let col = [[0.25f32, 1.0, 0.55], [1.0, 0.75, 0.15], [1.0, 0.15, 0.1]][lamp];
             self.fr[k] = col[0];
             self.fg[k] = col[1];
@@ -1517,7 +1532,7 @@ impl TokyoRain {
                 self.fb[o] += col[2] * 0.12;
             }
             let on = t.rem_euclid(1.6) < 0.35;
-            let kb = 8 * W + 99;
+            let kb = 12 * W + 148;
             self.fr[kb] = if on { 1.0 } else { 0.2 };
             self.fg[kb] = if on { 0.15 } else { 0.05 };
             self.fb[kb] = if on { 0.1 } else { 0.05 };
@@ -1526,8 +1541,8 @@ impl TokyoRain {
         self.hold.fill(0.0);
         if wk_fade > 0.0 {
             let f = 0.7 * smooth(8.0, 26.0, wk_z);
-            let top = (fy - 2.3 * fz - 1.0).floor().max(0.0) as usize;
-            let bot = (fy.ceil() as usize).min(H - 1);
+            let top = ((fy - 2.3 * fz - 1.0) * SCALE).floor().max(0.0) as usize;
+            let bot = ((fy * SCALE).ceil() as usize).min(H - 1);
             for r in top..=bot {
                 for x in bx0..=bx1 {
                     let k = r * W + x;
@@ -1537,8 +1552,8 @@ impl TokyoRain {
                     let mut cov = 0.0f32;
                     let mut lit = 0.0f32;
                     for q in 0..4 {
-                        let u = (x as f32 + 0.25 + 0.5 * (q & 1) as f32 - fx) / fz;
-                        let v = (fy - r as f32 - 0.25 - 0.5 * (q >> 1) as f32) / fz;
+                        let u = ((x as f32 + 0.25 + 0.5 * (q & 1) as f32) * INV_S - fx) / fz;
+                        let v = (fy - (r as f32 + 0.25 + 0.5 * (q >> 1) as f32) * INV_S) / fz;
                         let sh = walker_shape(u, v, wk_ph);
                         if sh != 0 {
                             cov += 0.25;
@@ -1576,17 +1591,18 @@ impl TokyoRain {
             let sq = (EYE * s) / F;
             let ry = (rad * sq).max(0.6);
             let b = (1.0 - a).powf(1.4) * 0.8;
-            let r0 = (cy - ry - 1.0).floor().max(0.0) as usize;
-            let r1 = ((cy + ry + 1.0).ceil() as usize).min(H - 1);
-            let x0 = (cx - rad - 1.0).floor().max(0.0) as usize;
-            let x1 = ((cx + rad + 1.0).ceil() as usize).min(W - 1);
+            let r0 = ((cy - ry - 1.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((cy + ry + 1.0) * SCALE).ceil() as usize).min(H - 1);
+            let x0 = ((cx - rad - 1.0) * SCALE).floor().max(0.0) as usize;
+            let x1 = (((cx + rad + 1.0) * SCALE).ceil() as usize).min(W - 1);
             for r in r0..=r1 {
+                let y = (r as f32 + 0.5) * INV_S;
                 for x in x0..=x1 {
                     let k = r * W + x;
                     if self.mat[k] != ROAD as u8 {
                         continue;
                     }
-                    let d = ((x as f32 + 0.5 - cx) / rad.max(0.6)).hypot((r as f32 + 0.5 - cy) / ry);
+                    let d = (((x as f32 + 0.5) * INV_S - cx) / rad.max(0.6)).hypot((y - cy) / ry);
                     let dr = (d - 1.0) / 0.35;
                     let ring = (-dr * dr).exp() * b + if a < 0.12 && d < 0.6 { 0.5 } else { 0.0 };
                     if ring < 0.02 {
@@ -1601,20 +1617,21 @@ impl TokyoRain {
 
         self.rain.fill(0.0);
         for d in &self.drops {
-            let span = (H + d.len + 6) as f32;
+            let span = LOG_H + d.len as f32 + 6.0;
             let head = (d.y0 + d.v * t).rem_euclid(span) - 3.0;
-            for i in 0..d.len {
-                let y = head - i as f32;
-                let r = y.floor() as i32;
+            let steps = ((d.len as f32) * SCALE).ceil() as usize;
+            for i in 0..steps {
+                let y = head - (i as f32) * INV_S;
+                let r = (y * SCALE).floor() as i32;
                 if r < 0 || r >= H as i32 {
                     continue;
                 }
-                let x = (d.x0 + d.sl * y).floor() as i32;
+                let x = ((d.x0 + d.sl * y) * SCALE).floor() as i32;
                 if x < 0 || x >= W as i32 {
                     continue;
                 }
                 let k = r as usize * W + x as usize;
-                let a = d.b * (1.0 - (0.7 * i as f32) / d.len as f32);
+                let a = d.b * (1.0 - (0.7 * i as f32) / steps as f32);
                 if a > self.rain[k] {
                     self.rain[k] = a;
                 }
@@ -1622,8 +1639,8 @@ impl TokyoRain {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
-            let fade = smooth(H as f32 + 8.0, H as f32 - 6.0, y);
+            let y = (r as f32 + 0.5) * INV_S;
+            let fade = smooth(LOG_H + 8.0, LOG_H - 6.0, y);
             for x in 0..W {
                 let k = r * W + x;
                 let mut cr = self.fr[k];

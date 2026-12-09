@@ -1,4 +1,4 @@
-use crate::common::{clamp01, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, W};
+use crate::common::{clamp01, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W};
 
 const PALETTE: [[u8; 3]; 43] = [
     [0x0a, 0x10, 0x24], [0x10, 0x18, 0x30], [0x16, 0x21, 0x3f], [0x1e, 0x2b, 0x50],
@@ -36,7 +36,7 @@ const SKY: u8 = 0;
 const SAND: u8 = 1;
 const TREE: u8 = 2;
 
-#[inline]
+#[inline(always)]
 fn fbm_d(x: f32, y: f32, octaves: usize) -> f32 {
     let mut s = 0.0;
     let mut n = 0.0;
@@ -51,20 +51,20 @@ fn fbm_d(x: f32, y: f32, octaves: usize) -> f32 {
     s / n
 }
 
-#[inline]
+#[inline(always)]
 fn phase(x: f32, z: f32) -> f32 {
     let p = x * 0.9 + z * 0.42 + 26.0 * fbm_d(x * 0.014, z * 0.014, 3);
     let q = p / 19.0;
     q - q.floor()
 }
 
-#[inline]
+#[inline(always)]
 fn crest_x(z: f32) -> f32 {
     let k = clamp01((z - 22.0) / 52.0);
     -4.0 + 26.0 * k * k * (3.0 - 2.0 * k) + 5.0 * ((z - 22.0) * 0.09).sin()
 }
 
-#[inline]
+#[inline(always)]
 fn ridge(x: f32, z: f32) -> f32 {
     if z < 8.0 {
         return 0.0;
@@ -78,7 +78,7 @@ fn ridge(x: f32, z: f32) -> f32 {
     hc - if dx < 0.0 { -dx * 0.36 } else { dx * 0.8 }
 }
 
-#[inline]
+#[inline(always)]
 fn dunes(x: f32, z: f32) -> f32 {
     let u = phase(x, z);
     let prof = if u < 0.72 {
@@ -191,9 +191,11 @@ impl DesertNight {
         let mut top = [H as i32; W];
 
         for r in 0..H {
-            let v = ((HZ - (r as f32 + 0.5)) / 100.0) * K;
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = ((HZ - y) / 100.0) * K;
             for x in 0..W {
-                let u = ((x as f32 + 0.5 - 100.0) / 100.0) * K;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let u = ((lx - 100.0) / 100.0) * K;
                 let z = march(u, v);
                 if z == 0.0 {
                     continue;
@@ -242,7 +244,7 @@ impl DesertNight {
                     0.55 + 0.45 * smooth(0.2, 0.72, ph)
                 };
                 let near = 0.72 + 0.28 * smooth(5.0, 25.0, z);
-                let reach = (0.55 + 0.45 * (-(x as f32 - TOWN_X).abs() / 90.0).exp()) * fall * near * smooth(300.0, 120.0, z);
+                let reach = (0.55 + 0.45 * (-(lx - TOWN_X).abs() / 90.0).exp()) * fall * near * smooth(300.0, 120.0, z);
                 let fill = 0.045 * (nx * g_dir[0] + ny * g_dir[1] + nz * g_dir[2]).max(0.0);
                 let ripple = (fbm_d(px * 0.6 + z * 0.2, z * 0.6, 2) - 0.5) * 0.05;
                 let amb = (0.02 + 0.03 * ny + ripple) * near;
@@ -257,7 +259,7 @@ impl DesertNight {
                     cb += 0.24 * rim;
                 }
                 let haze = clamp01(1.0 - (-z / 260.0).exp()) * mix(0.7, 0.92, smooth(120.0, 300.0, z));
-                let hg = (-(x as f32 - TOWN_X).abs() / 40.0).exp() * 0.18;
+                let hg = (-(lx - TOWN_X).abs() / 40.0).exp() * 0.18;
                 cr = mix(cr, 0.07 + hg, haze);
                 cg = mix(cg, 0.085 + hg * 0.6, haze);
                 cb = mix(cb, 0.15 + hg * 0.3, haze);
@@ -271,16 +273,17 @@ impl DesertNight {
 
         let mut bark = vec![0.0f32; N];
         {
-            let base = top[ACACIA];
-            let canopy_top = base - 16;
+            let ac_col = (ACACIA as f32 * SCALE) as usize;
+            let base = top[ac_col] as f32 * INV_S;
+            let canopy_top = base - 16.0;
             let span = 17.0f32;
             let canopy = |x: i32, px: f32, py: f32| -> bool {
                 let q = (px - ACACIA as f32) / span;
                 if q.abs() > 1.08 {
                     return false;
                 }
-                let top_y = canopy_top as f32 + 0.4 + 2.6 * q * q + 1.3 * (noise(px * 0.3, 7.1) - 0.5);
-                let bot_y = canopy_top as f32
+                let top_y = canopy_top + 0.4 + 2.6 * q * q + 1.3 * (noise(px * 0.3, 7.1) - 0.5);
+                let bot_y = canopy_top
                     + 3.8
                     + 1.4 * (1.0 - q * q)
                     - 1.4 * smooth(0.8, 1.08, q.abs())
@@ -288,27 +291,26 @@ impl DesertNight {
                     + if hash(x, 51) < 0.2 { 0.9 } else { 0.0 };
                 py > top_y && py < bot_y
             };
-            let fork = (ACACIA as f32 + 0.3, base as f32 - 5.0);
-            let ct_f = canopy_top as f32;
+            let fork = (ACACIA as f32 + 0.3, base - 5.0);
+            let ct_f = canopy_top;
             let ac_f = ACACIA as f32;
             let limbs: [((f32, f32), (f32, f32), f32); 7] = [
-                ((ac_f, base as f32 + 1.0), fork, 1.3),
+                ((ac_f, base + 1.0), fork, 1.3),
                 (fork, (ac_f - 9.0, ct_f + 3.0), 0.8),
                 (fork, (ac_f + 1.5, ct_f + 2.0), 0.75),
                 (fork, (ac_f + 10.0, ct_f + 3.2), 0.8),
                 (fork, (ac_f - 4.0, ct_f + 2.6), 0.55),
-                ((ac_f - 4.0, base as f32 - 9.0), (ac_f - 14.0, ct_f + 3.5), 0.55),
-                ((ac_f + 3.0, base as f32 - 8.0), (ac_f + 15.0, ct_f + 3.6), 0.5),
+                ((ac_f - 4.0, base - 9.0), (ac_f - 14.0, ct_f + 3.5), 0.55),
+                ((ac_f + 3.0, base - 8.0), (ac_f + 15.0, ct_f + 3.6), 0.5),
             ];
-            let r0 = (canopy_top - 3).max(0);
-            let r1 = (base + 1).min(H as i32 - 1);
+            let r0 = ((canopy_top - 3.0) * SCALE).floor().max(0.0) as i32;
+            let r1 = ((base + 1.0) * SCALE).ceil().min((H - 1) as f32) as i32;
+            let x0 = ((ac_f - 26.0) * SCALE).floor().max(0.0) as i32;
+            let x1 = ((ac_f + 26.0) * SCALE).ceil().min((W - 1) as f32) as i32;
             for r in r0..=r1 {
-                for x in (ACACIA as i32 - 26)..=(ACACIA as i32 + 26) {
-                    if x < 0 || x >= W as i32 {
-                        continue;
-                    }
-                    let px = x as f32 + 0.5;
-                    let py = r as f32 + 0.5;
+                let py = (r as f32 + 0.5) * INV_S;
+                for x in x0..=x1 {
+                    let px = (x as f32 + 0.5) * INV_S;
                     let mut on = canopy(x, px, py);
                     for &((ax, ay), (bx, by), w) in &limbs {
                         let lx = bx - ax;
@@ -327,37 +329,39 @@ impl DesertNight {
                 }
             }
             for r in 1..H {
+                let py = (r as f32 + 0.5) * INV_S;
                 for x in 0..W {
                     let k = r * W + x;
                     if mat[k] != TREE || mat[k - W] != SKY {
                         continue;
                     }
-                    let dx = x as f32 + 0.5 - CORE_X;
-                    let dy = (r as f32 - CORE_Y) * 1.3;
+                    let dx = (x as f32 + 0.5) * INV_S - CORE_X;
+                    let dy = (py - CORE_Y) * 1.3;
                     bark[k] = 0.25 + 0.75 * (-(dx * dx + dy * dy).sqrt() / 18.0).exp();
                 }
             }
         }
 
         let mut lamps: Vec<Lamp> = Vec::new();
-        for x in (TOWN_X as i32 - 9)..=(TOWN_X as i32 + 9) {
+        for lx in (TOWN_X as i32 - 9)..=(TOWN_X as i32 + 9) {
             if lamps.len() >= 5 {
                 break;
             }
+            let x = (lx as f32 * SCALE).round() as i32;
             if x < 0 || x >= W as i32 {
                 continue;
             }
             let r = top[x as usize];
-            if r >= H as i32 || depth[r as usize * W + x as usize] < 140.0 || hash(x, 91) > 0.45 {
+            if r >= H as i32 || depth[r as usize * W + x as usize] < 140.0 || hash(lx, 91) > 0.45 {
                 continue;
             }
-            if lamps.iter().any(|l| ((l.k % W) as i32 - x).abs() < 2) {
+            if lamps.iter().any(|l| ((l.k % W) as i32 - x).abs() < 3) {
                 continue;
             }
             lamps.push(Lamp {
                 k: r as usize * W + x as usize,
-                ph: hash(x, 92) * 6.28,
-                rate: 0.7 + hash(x, 93) * 1.4,
+                ph: hash(lx, 92) * 6.28,
+                rate: 0.7 + hash(lx, 93) * 1.4,
             });
         }
 
@@ -367,15 +371,15 @@ impl DesertNight {
         let mut air = vec![0.0f32; N];
         let mut band = vec![0.0f32; N];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xf = x as f32;
+                let xf = (x as f32 + 0.5) * INV_S;
                 let v = clamp01(y / HZ);
                 let mut cr = 0.02 + 0.03 * v * v;
                 let mut cg = 0.035 + 0.045 * v * v;
                 let mut cb = 0.1 + 0.08 * v * v;
-                let tx = xf + 0.5 - TOWN_X;
+                let tx = xf - TOWN_X;
                 let ty = (y - TOWN_Y) * 1.9;
                 let td = (tx * tx + ty * ty).sqrt();
                 let glow = (-td / 16.0).exp() * 0.4 + (-td / 60.0).exp() * 0.22;
@@ -386,7 +390,7 @@ impl DesertNight {
                 let along = 0.72 + 0.5 * fbm_d(xf * 0.025 + 3.0, y * 0.04, 2);
                 air[k] = smooth(0.3, 0.94, v).powi(3) * (1.0 - 0.3 * smooth(0.92, 1.02, v)) * 0.32 * cool * along;
 
-                let ax = xf + 0.5 - ARC_X;
+                let ax = xf - ARC_X;
                 let ay = y - ARC_Y;
                 let d = (ax * ax + ay * ay).sqrt() - ARC_R;
                 let s_raw = (ARC_S0 - ay.atan2(ax)) / ARC_S1;
@@ -399,7 +403,7 @@ impl DesertNight {
                 let clump = fbm_d(xf * 0.09, y * 0.09, 4);
                 b *= 0.35 + 1.1 * smooth(0.3, 0.75, clump);
                 b *= (0.55 + 0.55 * (1.0 - s)) * end;
-                let cx = xf + 0.5 - CORE_X;
+                let cx = xf - CORE_X;
                 let cy = (y - CORE_Y) * 1.3;
                 let cd = (cx * cx + cy * cy).sqrt();
                 let core = (-cd / 6.0).exp() * 0.5 + (-cd / 22.0).exp() * 0.25;
@@ -441,7 +445,8 @@ impl DesertNight {
         }
 
         let mut stars = Vec::new();
-        for r in 0..(HZ as usize + 2) {
+        for r in 0..((HZ * SCALE) as usize + 3) {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 if mat[k] != SKY {
@@ -452,7 +457,7 @@ impl DesertNight {
                     continue;
                 }
                 let m = hash((x * 5 + 1) as i32, (r * 3 + 7) as i32).powi(12);
-                let bright = (0.2 + 0.95 * m) * smooth(HZ + 1.0, HZ - 6.0, r as f32 + 0.5);
+                let bright = (0.2 + 0.95 * m) * smooth(HZ + 1.0, HZ - 6.0, y);
                 let c = hash((x * 11) as i32, (r * 17 + 5) as i32);
                 let tint = if c < 0.2 {
                     [0.78, 0.86, 1.0]
@@ -500,14 +505,15 @@ impl DesertNight {
         self.fb.copy_from_slice(&self.k_b);
         self.floor.copy_from_slice(&self.floor0);
 
-        let air0 = (HZ * 0.3).floor() as usize;
-        for r in air0..(HZ as usize + 2) {
+        let air0 = (HZ * 0.3 * SCALE).floor() as usize;
+        for r in air0..((HZ * SCALE) as usize + 3) {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 if self.mat[k] != SKY {
                     continue;
                 }
-                let a = self.air[k] * (0.86 + 0.28 * noise((x as f32 - t * 0.3) * 0.03, r as f32 * 0.08));
+                let a = self.air[k] * (0.86 + 0.28 * noise(((x as f32 + 0.5) * INV_S - t * 0.3) * 0.03, y * 0.08));
                 self.fr[k] += a * 0.3;
                 self.fg[k] += a * 0.5;
                 self.fb[k] += a * 1.2;
@@ -570,11 +576,11 @@ impl DesertNight {
             let hx = x0 + dx * speed * age;
             let hy = y0 + dy * speed * age * 0.75;
             let len = (speed * age).min(28.0);
-            let steps = (len * 2.0) as i32;
+            let steps = (len * 2.0 * SCALE) as i32;
             for j in 0..steps {
-                let f = j as f32 / (len * 2.0);
-                let px = (hx - dx * f * len).round() as isize;
-                let py = (hy - dy * f * len * 0.75).round() as isize;
+                let f = j as f32 / steps as f32;
+                let px = ((hx - dx * f * len) * SCALE).round() as isize;
+                let py = ((hy - dy * f * len * 0.75) * SCALE).round() as isize;
                 if px < 0 || px >= W as isize || py < 0 || py >= H as isize {
                     continue;
                 }
@@ -591,7 +597,7 @@ impl DesertNight {
         }
 
         for r in 0..H {
-            let edge = smooth((H + 1) as f32, (H - 12) as f32, r as f32 + 0.5);
+            let edge = smooth(101.0, 88.0, (r as f32 + 0.5) * INV_S);
             for x in 0..W {
                 let k = r * W + x;
                 let cr = self.fr[k];

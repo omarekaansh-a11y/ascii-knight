@@ -1,6 +1,9 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, N, PI, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, write_halftone, PaletteLut, H, INV_S, N, PI,
+    SCALE, W,
 };
+
+const LOG_H: f32 = 100.0;
 
 const CX: f32 = 100.0;
 const RIM: f32 = 40.0;
@@ -36,7 +39,7 @@ const RIVERS: [[f32; 7]; 5] = [
     [45.0, 73.0, -0.3, -0.85, 0.75, 0.05, 1.4],
 ];
 
-#[inline]
+#[inline(always)]
 fn cone_y(x: f32) -> f32 {
     let d = (x - CX).abs();
     if d < 6.0 {
@@ -48,7 +51,7 @@ fn cone_y(x: f32) -> f32 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn reach(y: f32) -> f32 {
     let f = (BASE - y) / HIGH;
     if f >= 1.0 {
@@ -60,13 +63,13 @@ fn reach(y: f32) -> f32 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn plume_x(y: f32) -> f32 {
     let d = RIM - y;
     CX + 0.01 * d * d
 }
 
-#[inline]
+#[inline(always)]
 fn plume_w(y: f32) -> f32 {
     8.0 + 27.0 * ((RIM - y).max(0.0) / RIM).powf(0.55) + 16.0 * smooth(14.0, -3.0, y)
 }
@@ -116,8 +119,9 @@ impl VolcanoNight {
         let mut top_at = vec![0.0f32; W];
 
         for x in 0..W {
-            shore_at[x] = SHORE + 2.0 * (fbm(x as f32 * 0.045, 9.0, 3) - 0.5) * 2.0 + 0.7 * noise(x as f32 * 0.3, 2.0);
-            top_at[x] = cone_y(x as f32 + 0.5).min(PLAIN + 1.6 * (fbm(x as f32 * 0.06, 5.0, 3) - 0.5));
+            let px = (x as f32 + 0.5) * INV_S;
+            shore_at[x] = SHORE + 2.0 * (fbm(px * 0.045, 9.0, 3) - 0.5) * 2.0 + 0.7 * noise(px * 0.3, 2.0);
+            top_at[x] = cone_y(px).min(PLAIN + 1.6 * (fbm(px * 0.06, 5.0, 3) - 0.5));
         }
 
         let cell_pt = |i: i32, j: i32| -> (f32, f32) {
@@ -125,18 +129,19 @@ impl VolcanoNight {
         };
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 if y >= shore_at[x] {
                     mat[k] = LAKE;
                 } else if y >= top_at[x] {
                     mat[k] = ROCK;
-                    let sgn = if (x as f32) < CX { -1.0 } else { 1.0 };
-                    rock[k] = 0.55 * fbm(x as f32 * 0.3 + y * 0.04 * sgn * 3.0, y * 0.07, 3)
-                        + 0.45 * fbm(x as f32 * 0.5, y * 0.5, 2);
+                    let sgn = if px < CX { -1.0 } else { 1.0 };
+                    rock[k] = 0.55 * fbm(px * 0.3 + y * 0.04 * sgn * 3.0, y * 0.07, 3)
+                        + 0.45 * fbm(px * 0.5, y * 0.5, 2);
                     if y > PLAIN - 3.0 {
-                        let sx = x as f32 / 7.0;
+                        let sx = px / 7.0;
                         let sy = (y - PLAIN) / 2.6 + 40.0;
                         let ix = sx.floor() as i32;
                         let iy = sy.floor() as i32;
@@ -144,8 +149,8 @@ impl VolcanoNight {
                         let mut f2 = 9.0f32;
                         for j in (iy - 1)..=(iy + 1) {
                             for i in (ix - 1)..=(ix + 1) {
-                                let (px, py) = cell_pt(i, j);
-                                let d = (px - sx).hypot(py - sy);
+                                let (cpx, cpy) = cell_pt(i, j);
+                                let d = (cpx - sx).hypot(cpy - sy);
                                 if d < f1 {
                                     f2 = f1;
                                     f1 = d;
@@ -155,8 +160,8 @@ impl VolcanoNight {
                             }
                         }
                         let near = smooth(PLAIN - 3.0, PLAIN + 3.0, y);
-                        crack[k] = smooth(0.16, 0.02, f2 - f1) * near * (0.4 + 0.6 * fbm(x as f32 * 0.08, y * 0.2, 2));
-                        phase[k] = fbm(x as f32 * 0.05, y * 0.1, 2) * 12.0;
+                        crack[k] = smooth(0.16, 0.02, f2 - f1) * near * (0.4 + 0.6 * fbm(px * 0.08, y * 0.2, 2));
+                        phase[k] = fbm(px * 0.05, y * 0.1, 2) * 12.0;
                     }
                 }
             }
@@ -188,22 +193,23 @@ impl VolcanoNight {
                 ly = y;
                 y += 0.25;
             }
-            let r0 = (y0.floor() as i32 - 3).max(0) as usize;
-            let r1 = ((y1 + 5.0) as usize).min(H);
+            let r0 = ((y0 - 3.0) * SCALE).floor().max(0.0) as usize;
+            let r1 = (((y1 + 5.0) * SCALE).ceil() as usize).min(H);
             for r in r0..r1 {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 for x in 0..W {
                     let k = r * W + x;
                     if mat[k] != ROCK {
                         continue;
                     }
+                    let px_cell = (x as f32 + 0.5) * INV_S;
                     let mut bd = 1e9f32;
                     let mut bi = 0usize;
                     for (i, p) in pts.iter().enumerate() {
                         if (p[1] - y).abs() > 7.0 {
                             continue;
                         }
-                        let dx = p[0] - x as f32 - 0.5;
+                        let dx = p[0] - px_cell;
                         let dy = p[1] - y;
                         let d = dx * dx + dy * dy;
                         if d < bd {
@@ -224,7 +230,7 @@ impl VolcanoNight {
                     if d < hw && (riv_id[k] == 255 || d / hw < riv_a[k].abs()) {
                         riv_id[k] = id as u8;
                         riv_s[k] = ps;
-                        riv_a[k] = if x as f32 + 0.5 < px { -1.0 } else { 1.0 } * (d / hw);
+                        riv_a[k] = if px_cell < px { -1.0 } else { 1.0 } * (d / hw);
                         riv_k[k] = pk;
                     }
                 }
@@ -235,15 +241,18 @@ impl VolcanoNight {
         let mut tex_b = vec![0.0f32; W * PH];
         for r in 0..PH {
             for x in 0..W {
-                let q = fbm_wrap(x as f32 * 0.03, r as f32 * 0.03, 3, 0, (PH as f32 * 0.03) as i32);
-                tex_a[r * W + x] = fbm_wrap(x as f32 * 0.07 + q * 1.5, r as f32 * 0.07, 4, 0, (PH as f32 * 0.07) as i32);
-                tex_b[r * W + x] = fbm_wrap(x as f32 * 0.12 + 40.0, r as f32 * 0.12, 3, 0, (PH as f32 * 0.12) as i32);
+                let px = (x as f32 + 0.5) * INV_S;
+                let q = fbm_wrap(px * 0.03, r as f32 * 0.03, 3, 0, (PH as f32 * 0.03) as i32);
+                tex_a[r * W + x] = fbm_wrap(px * 0.07 + q * 1.5, r as f32 * 0.07, 4, 0, (PH as f32 * 0.07) as i32);
+                tex_b[r * W + x] = fbm_wrap(px * 0.12 + 40.0, r as f32 * 0.12, 3, 0, (PH as f32 * 0.12) as i32);
             }
         }
 
         let mut haze = vec![0.0f32; N];
         for k in 0..N {
-            haze[k] = fbm((k % W) as f32 * 0.04, (k / W) as f32 * 0.07, 3);
+            let px = ((k % W) as f32 + 0.5) * INV_S;
+            let py = ((k / W) as f32 + 0.5) * INV_S;
+            haze[k] = fbm(px * 0.04, py * 0.07, 3);
         }
 
         let sp = (0..(ARCS + SPARKS))
@@ -260,7 +269,7 @@ impl VolcanoNight {
         for k in 0..N {
             if mat[k] == LAKE {
                 let r = k / W;
-                fade_at[k] = smooth(H as f32 + 6.0, H as f32 - 6.0, r as f32 + 0.5);
+                fade_at[k] = smooth(LOG_H + 6.0, LOG_H - 6.0, (r as f32 + 0.5) * INV_S);
             }
         }
 
@@ -292,20 +301,20 @@ impl VolcanoNight {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn sample(tex: &[f32], x: f32, y: f32) -> f32 {
         let yi = y.floor() as i32;
         let fy = y - yi as f32;
         let r0 = yi.rem_euclid(PH as i32) as usize;
         let r1 = (r0 + 1) % PH;
-        let xi = (x as i32).clamp(0, W as i32 - 1) as usize;
+        let xi = ((x * SCALE).floor() as i32).clamp(0, W as i32 - 1) as usize;
         tex[r0 * W + xi] + (tex[r1 * W + xi] - tex[r0 * W + xi]) * fy
     }
 
-    #[inline]
+    #[inline(always)]
     fn splat(&mut self, x: f32, y: f32, a: f32, cr: f32, cg: f32, cb: f32) {
-        let xi = x.round() as i32;
-        let yi = y.round() as i32;
+        let xi = (x * SCALE).round() as i32;
+        let yi = (y * SCALE).round() as i32;
         if xi < 0 || xi >= W as i32 || yi < 0 || yi >= H as i32 {
             return;
         }
@@ -405,8 +414,12 @@ impl VolcanoNight {
                 for q in 0..=2 {
                     if bolt_len < self.bolt_cells.len() {
                         let qf = q as f32 / 2.0;
-                        self.bolt_cells[bolt_len] = mix(x, nx, qf).round() as i32 + mix(y, ny, qf).round() as i32 * W as i32;
-                        bolt_len += 1;
+                        let xi = (mix(x, nx, qf) * SCALE).round() as i32;
+                        let yi = (mix(y, ny, qf) * SCALE).round() as i32;
+                        if xi >= 0 && xi < W as i32 && yi >= 0 && yi < H as i32 {
+                            self.bolt_cells[bolt_len] = xi + yi * W as i32;
+                            bolt_len += 1;
+                        }
                     }
                 }
                 x = nx;
@@ -422,8 +435,12 @@ impl VolcanoNight {
                     brx += if hash(slot, 40 + i) < 0.5 { 1.3 } else { -1.3 };
                     bry += 0.8;
                     if bolt_len < self.bolt_cells.len() {
-                        self.bolt_cells[bolt_len] = brx.round() as i32 + bry.round() as i32 * W as i32;
-                        bolt_len += 1;
+                        let xi = (brx * SCALE).round() as i32;
+                        let yi = (bry * SCALE).round() as i32;
+                        if xi >= 0 && xi < W as i32 && yi >= 0 && yi < H as i32 {
+                            self.bolt_cells[bolt_len] = xi + yi * W as i32;
+                            bolt_len += 1;
+                        }
                     }
                 }
             }
@@ -431,14 +448,15 @@ impl VolcanoNight {
 
         let rise = t * 3.2;
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px_cell = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let m = self.mat[k];
                 let mut cr = 0.0f32;
                 let mut cg = 0.0f32;
                 let mut cb = 0.0f32;
-                let dcx = x as f32 + 0.5 - CX;
+                let dcx = px_cell - CX;
                 let dcy = (y - RIM + 1.0) * 1.4;
                 let dc = (dcx * dcx + dcy * dcy).sqrt();
 
@@ -459,15 +477,15 @@ impl VolcanoNight {
                     if y < RIM + 1.0 {
                         let px = plume_x(y);
                         let pw = plume_w(y) * (1.0 + 0.13 * ((y + rise) * 0.42).sin() + 0.07 * ((y + rise) * 0.9 + 2.0).sin());
-                        let e = 1.0 - (x as f32 + 0.5 - px).abs() / pw;
+                        let e = 1.0 - (px_cell - px).abs() / pw;
                         if e > -0.5 {
-                            let a = Self::sample(&self.tex_a, x as f32, y + rise);
-                            let b = Self::sample(&self.tex_b, x as f32 - t * 1.5, y + rise * 1.6);
+                            let a = Self::sample(&self.tex_a, px_cell, y + rise);
+                            let b = Self::sample(&self.tex_b, px_cell - t * 1.5, y + rise * 1.6);
                             let d = 0.65 * a + 0.35 * b;
                             c = smooth(0.0, 0.2, e + (a - 0.5) * 2.5 + (b - 0.5) * 0.7) * smooth(-1.0, 3.0, y);
                             if c > 0.01 {
-                                let below = 0.65 * Self::sample(&self.tex_a, x as f32, y + 3.5 + rise)
-                                    + 0.35 * Self::sample(&self.tex_b, x as f32 - t * 1.5, y + 3.5 + rise * 1.6);
+                                let below = 0.65 * Self::sample(&self.tex_a, px_cell, y + 3.5 + rise)
+                                    + 0.35 * Self::sample(&self.tex_b, px_cell - t * 1.5, y + 3.5 + rise * 1.6);
                                 let lb = clamp01(0.45 + (d - below) * 13.0);
                                 let up = RIM - y;
                                 let heat = (-up / 10.0).exp() * 0.6 + 0.16 * (-up / 30.0).exp();
@@ -479,7 +497,7 @@ impl VolcanoNight {
                                 let mut pg = body * 0.86 + fire * (0.18 + 0.25 * (-up / 6.0).exp());
                                 let mut pb = body * 0.8 + fire * 0.05;
                                 if bolt > 0.0 {
-                                    let dl = (x as f32 + 0.5 - bx).hypot((y - by) * 0.8);
+                                    let dl = (px_cell - bx).hypot((y - by) * 0.8);
                                     let l_val = bolt * ((-dl / 5.0).exp() * 0.6 + (-dl / 16.0).exp() * 0.22) * (0.3 + 0.9 * lb);
                                     pr += 0.7 * l_val;
                                     pg += 0.66 * l_val;
@@ -547,11 +565,11 @@ impl VolcanoNight {
                 } else {
                     let sh = self.shore_at[x];
                     let depth = y - sh;
-                    let w = noise(x as f32 * 0.05 + t * 0.15, y * 0.9 - t * 0.9) * 0.6
-                        + noise(x as f32 * 0.15 - t * 0.3, y * 1.6 - t * 1.6) * 0.4;
-                    let sx = ((x as f32 + (w - 0.5) * 4.0).round() as i32).clamp(1, W as i32 - 2) as usize;
-                    let sy = ((sh - depth * 3.0 - 1.0 - (w - 0.5) * 4.0).round() as i32)
-                        .clamp(0, (self.shore_at[sx].floor() as i32 - 1).max(0)) as usize;
+                    let w = noise(px_cell * 0.05 + t * 0.15, y * 0.9 - t * 0.9) * 0.6
+                        + noise(px_cell * 0.15 - t * 0.3, y * 1.6 - t * 1.6) * 0.4;
+                    let sx = (((px_cell + (w - 0.5) * 4.0) * SCALE).round() as i32).clamp(1, W as i32 - 2) as usize;
+                    let sy = (((sh - depth * 3.0 - 1.0 - (w - 0.5) * 4.0) * SCALE).round() as i32)
+                        .clamp(0, ((self.shore_at[sx] * SCALE).floor() as i32 - 1).max(0)) as usize;
                     let sk = sy * W + sx;
                     let band = 0.3 + 1.1 * smooth(0.35, 0.7, w);
                     let dim = 1.05 * (1.0 - depth / 45.0);

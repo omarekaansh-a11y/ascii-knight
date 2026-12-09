@@ -1,8 +1,10 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S,
+    N, SCALE, W,
 };
 
-const SHORE: usize = 80;
+const SHORE: f32 = 80.0;
+const SHORE_R: usize = 120;
 const PX: f32 = 141.0;
 const MOON_X: f32 = 176.0;
 const MOON_Y: f32 = 17.0;
@@ -23,9 +25,11 @@ const BLOOM: u8 = 7;
 const STONE: u8 = 8;
 const FLAME: u8 = 9;
 
-const CW: usize = 500;
-const C0: usize = 34;
-const C1: usize = 68;
+const CW: usize = 750;
+const C0: f32 = 34.0;
+const C1: f32 = 68.0;
+const C0_R: usize = 51;
+const C1_R: usize = 102;
 
 const EAVE: [f32; 5] = [68.5, 58.0, 48.5, 40.0, 32.5];
 const ROOF: [f32; 5] = [14.5, 13.4, 12.3, 11.2, 10.1];
@@ -93,7 +97,7 @@ fn seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
 
 fn pagoda_at(dx: f32, y: f32) -> u8 {
     let ax = dx.abs();
-    if y >= 76.0 && y < SHORE as f32 + 0.5 {
+    if y >= 76.0 && y < SHORE + 0.5 {
         return if ax <= 9.5 - if y < 77.0 { 1.0 } else { 0.0 } { 1 } else { 0 };
     }
     for i in 0..5 {
@@ -146,7 +150,7 @@ fn pagoda_at(dx: f32, y: f32) -> u8 {
 }
 
 fn sky_at(x: f32, y: f32) -> [f32; 3] {
-    let v = clamp01(y / SHORE as f32);
+    let v = clamp01(y / SHORE);
     let west = (-(x - 80.0).abs() / 120.0).exp();
     let mut a = smooth(0.0, 0.5, v);
     let mut r = mix(0.07, 0.22, a);
@@ -191,12 +195,12 @@ fn town_at(x: f32) -> f32 {
     let f = (x + 3.0) / 11.0 - i;
     let h = 2.0 + hash(i as i32, 5) * 2.5;
     let e = (f - 0.5).abs() * 2.0;
-    if e > 0.86 { SHORE as f32 } else { SHORE as f32 - 1.0 - h + (e - 0.35).max(0.0) * 6.0 }
+    if e > 0.86 { SHORE } else { SHORE - 1.0 - h + (e - 0.35).max(0.0) * 6.0 }
 }
 
 #[inline]
 fn bank_x(y: f32) -> f32 {
-    38.0 + (y - SHORE as f32) * 2.3 + 4.0 * fbm_p(y * 0.2, 4.0, 2, 0.0)
+    38.0 + (y - SHORE) * 2.3 + 4.0 * fbm_p(y * 0.2, 4.0, 2, 0.0)
 }
 
 fn lantern_shape(dx: f32, y: f32) -> u8 {
@@ -285,10 +289,10 @@ impl KyotoDusk {
         }
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let mut m = SKY;
                 let mut cr = 0.0f32;
                 let mut cg = 0.0f32;
@@ -296,7 +300,7 @@ impl KyotoDusk {
                 let mut fl = 0.12f32;
                 let mut warm = 0.0f32;
 
-                if y < SHORE as f32 {
+                if y < SHORE {
                     let s = sky_at(xc, y);
                     cr = s[0];
                     cg = s[1];
@@ -324,7 +328,7 @@ impl KyotoDusk {
                         cr = 0.1 + 0.05 * tex;
                         cg = 0.07 + 0.03 * tex;
                         cb = 0.17 + 0.05 * tex;
-                        let mist = smooth(hb + 1.0, SHORE as f32, y) * 0.5;
+                        let mist = smooth(hb + 1.0, SHORE, y) * 0.5;
                         cr = mix(cr, 0.7, mist);
                         cg = mix(cg, 0.44, mist);
                         cb = mix(cb, 0.58, mist);
@@ -343,7 +347,7 @@ impl KyotoDusk {
                             fl = 0.06;
                         }
                         let wi = (xc / 4.0).floor() as i32;
-                        if y > SHORE as f32 - 1.6 && y < SHORE as f32 - 0.5 && xc.rem_euclid(4.0) < 1.2 && hash(wi, 7) > 0.74 {
+                        if y > SHORE - 1.6 && y < SHORE - 0.5 && xc.rem_euclid(4.0) < 1.2 && hash(wi, 7) > 0.74 {
                             cr = 1.0;
                             cg = 0.66;
                             cb = 0.32;
@@ -370,7 +374,7 @@ impl KyotoDusk {
                     cr = 0.08 + 0.05 * tex;
                     cg = 0.08 + 0.05 * tex;
                     cb = 0.1 + 0.05 * tex;
-                    if hash(x as i32 * 7, r as i32 * 3) > 0.975 - 0.015 * smooth(SHORE as f32 + 4.0, H as f32, y) {
+                    if hash(x as i32 * 7, r as i32 * 3) > 0.975 - 0.015 * smooth(SHORE + 4.0, 100.0, y) {
                         cr = 0.42;
                         cg = 0.22;
                         cb = 0.3;
@@ -402,10 +406,10 @@ impl KyotoDusk {
         let rb = b_base.clone();
 
         let at = |xc: f32, y: f32| lantern_shape((xc - LX) / LS, LB - (LB - y) / LS);
-        for r in 45..H {
-            for x in (LX as i32 - 14)..=(LX as i32 + 14) {
-                let y = r as f32 + 0.5;
-                let xc = x as f32 + 0.5;
+        for r in (45.0 * SCALE) as usize..H {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in ((LX - 14.0) * SCALE).floor() as i32..=((LX + 14.0) * SCALE).ceil() as i32 {
+                let xc = (x as f32 + 0.5) * INV_S;
                 let l = at(xc, y);
                 if l == 0 {
                     continue;
@@ -441,10 +445,10 @@ impl KyotoDusk {
         }
 
         for r in 0..H {
-            for x in 0..130 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in 0..(130.0 * SCALE) as usize {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let mut d = 0.0f32;
                 let mut best = 0.0f32;
                 let mut up = 0.0f32;
@@ -500,10 +504,12 @@ impl KyotoDusk {
 
         let mut glow = vec![0.0f32; N];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let dx = x as f32 + 0.5 - LAMP_X;
-                let dy = (r as f32 + 0.5 - LAMP_Y) * 1.1;
+                let xc = (x as f32 + 0.5) * INV_S;
+                let dx = xc - LAMP_X;
+                let dy = (y - LAMP_Y) * 1.1;
                 let d = (dx * dx + dy * dy).sqrt();
                 glow[k] = (-d / 4.0).exp() * 0.6 + (-d / 11.0).exp() * 0.32 + (-d / 32.0).exp() * 0.1;
                 let m = mat[k];
@@ -511,8 +517,8 @@ impl KyotoDusk {
                     glow[k] += (-d / 11.0).exp() * 1.6;
                 }
                 if m == BANK {
-                    let px = (x as f32 + 0.5 - LX) / 20.0;
-                    let py = (r as f32 + 0.5 - LB + 3.0) / 8.0;
+                    let px = (xc - LX) / 20.0;
+                    let py = (y - LB + 3.0) / 8.0;
                     glow[k] += (-(px * px + py * py)).exp() * 0.6;
                 }
             }
@@ -521,7 +527,7 @@ impl KyotoDusk {
         let mut stars = Vec::new();
         for i in 0..400 {
             let x = (hash(i, 91) * W as f32).floor() as usize;
-            let r = (hash(i, 92) * 40.0).floor() as usize;
+            let r = (hash(i, 92) * 40.0 * SCALE).floor() as usize;
             let k = r * W + x;
             if mat[k] == SKY && hash(i, 93) > 0.72 {
                 stars.push((k, hash(i, 94) * 6.28, 0.6 + hash(i, 95) * 1.6));
@@ -529,17 +535,18 @@ impl KyotoDusk {
         }
 
         let cdens = |x: f32, y: f32| {
-            fbm_p(x * 0.014, y * 0.13, 4, CW as f32 * 0.014)
-                - 0.3 * (1.0 - smooth(C0 as f32, C0 as f32 + 10.0, y) * smooth(C1 as f32, C1 as f32 - 8.0, y))
+            fbm_p(x * 0.014, y * 0.13, 4, CW as f32 * INV_S * 0.014)
+                - 0.3 * (1.0 - smooth(C0, C0 + 10.0, y) * smooth(C1, C1 - 8.0, y))
         };
-        let mut ccov = vec![0.0f32; CW * (C1 - C0)];
-        let mut clit = vec![0.0f32; CW * (C1 - C0)];
-        for r in C0..C1 {
+        let mut ccov = vec![0.0f32; CW * (C1_R - C0_R)];
+        let mut clit = vec![0.0f32; CW * (C1_R - C0_R)];
+        for r in C0_R..C1_R {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
-                let y = r as f32 + 0.5;
-                let d = cdens(x as f32, y);
-                ccov[(r - C0) * CW + x] = smooth(0.56, 0.7, d);
-                clit[(r - C0) * CW + x] = clamp01(0.5 + (d - cdens(x as f32 - 1.0, y + 2.2)) * 7.0);
+                let xf = (x as f32 + 0.5) * INV_S;
+                let d = cdens(xf, y);
+                ccov[(r - C0_R) * CW + x] = smooth(0.56, 0.7, d);
+                clit[(r - C0_R) * CW + x] = clamp01(0.5 + (d - cdens(xf - 1.0, y + 2.2)) * 7.0);
             }
         }
 
@@ -547,7 +554,7 @@ impl KyotoDusk {
         for i in 0..50 {
             petals.push(Petal {
                 x: hash(i, 101).powf(2.2) * 140.0,
-                y: hash(i, 102) * (H + 20) as f32,
+                y: hash(i, 102) * 120.0,
                 vx: 3.0 + hash(i, 103) * 4.0,
                 vy: 1.6 + hash(i, 104) * 2.2,
                 sw: 1.0 + hash(i, 105) * 2.0,
@@ -558,7 +565,7 @@ impl KyotoDusk {
         }
         let mut floaters = Vec::with_capacity(26);
         for i in 0..26 {
-            floaters.push((hash(i, 111) * W as f32, SHORE as f32 + 3.0 + hash(i, 112) * 20.0, 0.3 + hash(i, 113) * 0.5));
+            floaters.push((hash(i, 111) * 200.0, SHORE + 3.0 + hash(i, 112) * 20.0, 0.3 + hash(i, 113) * 0.5));
         }
 
         let mut dith = vec![0.0f32; N];
@@ -599,14 +606,14 @@ impl KyotoDusk {
 
     pub fn render(&mut self, t: f32, cells: &mut [u8]) {
         let flick = 0.82 + 0.1 * (t * 7.3).sin() * (t * 3.1 + 1.0).sin() + 0.12 * (noise_p(t * 4.0, 3.3, 0) - 0.5) * 2.0;
-        let cdrift = (t * 0.8).rem_euclid(CW as f32);
+        let cdrift = (t * 0.8 * SCALE).rem_euclid(CW as f32);
 
         self.pmask.fill(0);
         for p in &self.petals {
-            let xx = (p.x + p.vx * t + p.sw * (t * p.sf + p.ph).sin()).rem_euclid((W + 40) as f32) - 20.0;
-            let yy = (p.y + p.vy * t + 0.6 * (t * p.sf * 1.7 + p.ph).sin()).rem_euclid((H + 20) as f32) - 10.0;
-            let x = xx.round() as i32;
-            let r = yy.round() as i32;
+            let xx = (p.x + p.vx * t + p.sw * (t * p.sf + p.ph).sin()).rem_euclid(240.0) - 20.0;
+            let yy = (p.y + p.vy * t + 0.6 * (t * p.sf * 1.7 + p.ph).sin()).rem_euclid(120.0) - 10.0;
+            let x = (xx * SCALE).round() as i32;
+            let r = (yy * SCALE).round() as i32;
             if x < 0 || x >= W as i32 || r < 0 || r >= H as i32 {
                 continue;
             }
@@ -620,22 +627,23 @@ impl KyotoDusk {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let m = self.mat[k];
                 let mut fl = self.floor_a[k];
                 let mut fade = 1.0f32;
                 let (mut cr, mut cg, mut cb) = if m == POND {
-                    let depth = (y - SHORE as f32) / (H - SHORE) as f32;
-                    let wob = (y * 1.7 - t * 2.0 + (x as f32 * 0.13 + t * 0.6).sin() * 1.4).sin() * (0.05 + 0.8 * depth);
-                    let sx = (x as f32 + wob).round().clamp(0.0, (W - 1) as f32) as usize;
-                    let w = noise_p(x as f32 * 0.14 + t * 0.2, y * 1.1 - t * 0.8, 0);
-                    let sr_idx = (SHORE as f32 - 1.0 - (r - SHORE) as f32 * 1.35 + (w - 0.5) * 3.0 * depth)
+                    let depth = (y - SHORE) / (100.0 - SHORE);
+                    let wob = (y * 1.7 - t * 2.0 + (xc * 0.13 + t * 0.6).sin() * 1.4).sin() * (0.05 + 0.8 * depth);
+                    let sx = ((xc + wob) * SCALE - 0.5).round().clamp(0.0, (W - 1) as f32) as usize;
+                    let w = noise_p(xc * 0.14 + t * 0.2, y * 1.1 - t * 0.8, 0);
+                    let sr_idx = ((SHORE - (y - SHORE) * 1.35 + (w - 0.5) * 3.0 * depth) * SCALE - 0.5)
                         .round()
-                        .clamp(0.0, (SHORE - 1) as f32) as usize;
+                        .clamp(0.0, (SHORE_R - 1) as f32) as usize;
                     let j = sr_idx * W + sx;
-                    let lit = mix(0.95, 0.6, smooth(SHORE as f32 + 1.0, SHORE as f32 + 6.0, y)) * (0.8 + 0.4 * w);
+                    let lit = mix(0.95, 0.6, smooth(SHORE + 1.0, SHORE + 6.0, y)) * (0.8 + 0.4 * w);
                     let mut r0 = self.rr[j] * lit * 0.9;
                     let mut g0 = self.rg[j] * lit * 0.92;
                     let mut b0 = self.rb[j] * lit + 0.03;
@@ -643,28 +651,28 @@ impl KyotoDusk {
                     r0 += glint;
                     g0 += glint * 0.8;
                     b0 += glint;
-                    let sl = (-(x as f32 + 0.5 - LX - 9.0 - (y - SHORE as f32) * 0.25).abs() / (3.5 + depth * 3.0)).exp()
+                    let sl = (-(xc - LX - 9.0 - (y - SHORE) * 0.25).abs() / (3.5 + depth * 3.0)).exp()
                         * smooth(0.45, 0.8, w)
                         * flick;
                     r0 += sl;
                     g0 += sl * 0.62;
                     b0 += sl * 0.25;
-                    fade = smooth(H as f32 + 2.0, H as f32 - 9.0, y);
+                    fade = smooth(102.0, 91.0, y);
                     (r0, g0, b0)
                 } else {
                     let mut r0 = self.r_base[k];
                     let mut g0 = self.g_base[k];
                     let mut b0 = self.b_base[k];
-                    if m == SKY && r >= C0 && r < C1 {
+                    if m == SKY && r >= C0_R && r < C1_R {
                         let sx = x as f32 + cdrift;
                         let ix = sx.floor() as usize;
                         let fx = sx - ix as f32;
-                        let i0 = (r - C0) * CW + (ix % CW);
-                        let i1 = (r - C0) * CW + ((ix + 1) % CW);
+                        let i0 = (r - C0_R) * CW + (ix % CW);
+                        let i1 = (r - C0_R) * CW + ((ix + 1) % CW);
                         let c = self.ccov[i0] + (self.ccov[i1] - self.ccov[i0]) * fx;
                         if c > 0.01 {
                             let l = self.clit[i0] + (self.clit[i1] - self.clit[i0]) * fx;
-                            let sun = l * (0.45 + 0.55 * smooth(C0 as f32, C1 as f32, y)) * (0.6 + 0.4 * (-(x as f32 - 80.0).abs() / 90.0).exp());
+                            let sun = l * (0.45 + 0.55 * smooth(C0, C1, y)) * (0.6 + 0.4 * (-(xc - 80.0).abs() / 90.0).exp());
                             let a = c * 0.85;
                             r0 = mix(r0, mix(0.2, 1.0, sun), a);
                             g0 = mix(g0, mix(0.12, 0.58, sun), a);
@@ -709,10 +717,13 @@ impl KyotoDusk {
         }
 
         let moon_col = PALETTE[self.lut.nearest(1.0, 0.96, 0.86) as usize];
-        for r in (MOON_Y as i32 - 6)..=(MOON_Y as i32 + 6) {
-            for x in (MOON_X as i32 - 6)..=(MOON_X as i32 + 6) {
-                let dx = x as f32 + 0.5 - MOON_X;
-                let dy = r as f32 + 0.5 - MOON_Y;
+        for r in ((MOON_Y - 6.0) * SCALE).floor() as i32..=((MOON_Y + 6.0) * SCALE).ceil() as i32 {
+            for x in ((MOON_X - 6.0) * SCALE).floor() as i32..=((MOON_X + 6.0) * SCALE).ceil() as i32 {
+                if x < 0 || x >= W as i32 || r < 0 || r >= H as i32 {
+                    continue;
+                }
+                let dx = (x as f32 + 0.5) * INV_S - MOON_X;
+                let dy = (r as f32 + 0.5) * INV_S - MOON_Y;
                 let inside = dx * dx + dy * dy < 5.2 * 5.2;
                 let ex = dx - 2.2;
                 let ey = dy + 1.6;
@@ -740,8 +751,8 @@ impl KyotoDusk {
 
         let fl_col = PALETTE[self.lut.nearest(0.95, 0.72, 0.8) as usize];
         for &(fx, fy, sp) in &self.floaters {
-            let x = ((fx + t * sp).rem_euclid(W as f32)).round() as usize % W;
-            let r = (fy + 0.3 * (t * 0.8 + fx).sin()).round() as usize;
+            let x = (((fx + t * sp).rem_euclid(200.0)) * SCALE).round() as usize % W;
+            let r = ((fy + 0.3 * (t * 0.8 + fx).sin()) * SCALE).round() as usize;
             if r >= H {
                 continue;
             }

@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W,
 };
 
 const PALETTE: [[u8; 3]; 30] = [
@@ -49,22 +49,22 @@ const PALACE: u8 = 7;
 const HILL: u8 = 8;
 const MOONM: u8 = 9;
 
-#[inline]
+#[inline(always)]
 fn wl_f(x: f32) -> f32 {
     if x < SHORE { HZ } else { FAR }
 }
 
-#[inline]
+#[inline(always)]
 fn ridge_f(x: f32) -> f32 {
     23.0 + 30.0 * ((x - 50.0) / 92.0).powi(2) + 3.0 * (fbm_p(x * 0.08, 1.3, 3, 0.0) - 0.5)
 }
 
-#[inline]
+#[inline(always)]
 fn hills_f(x: f32) -> f32 {
     50.0 - 7.0 * fbm_p(x * 0.022, 4.1, 3, 0.0) - 3.0 * smooth(120.0, 175.0, x)
 }
 
-#[inline]
+#[inline(always)]
 fn sky_at(x: f32, y: f32) -> [f32; 3] {
     let v = clamp01(y / FAR);
     let dmx = x - MOON_X;
@@ -127,16 +127,16 @@ impl GangaurGhat {
         let mut bulbs: Vec<Bulb> = Vec::new();
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
-                let y = r as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 if y >= wl_f(xc) {
                     set!(k, WATER, 0.0, 0.0, 0.0, 0.12);
                     continue;
                 }
                 let [cr, cg, cb] = sky_at(xc, y);
-                let veil = 0.92 + 0.16 * fbm_p(x as f32 * 0.04, r as f32 * 0.09, 3, 0.0);
+                let veil = 0.92 + 0.16 * fbm_p(xc * 0.04, y * 0.09, 3, 0.0);
                 set!(k, SKY, cr * veil, cg * veil, cb * veil, 0.18);
                 let dm = ((xc - MOON_X).powi(2) + (y - MOON_Y).powi(2)).sqrt();
                 let dc = ((xc - MOON_X + 1.7).powi(2) + (y - MOON_Y + 0.9).powi(2)).sqrt();
@@ -144,7 +144,7 @@ impl GangaurGhat {
                     set!(k, MOONM, 1.0, 0.97, 0.86, 0.2);
                 }
                 if y >= hills_f(xc) && xc > 96.0 {
-                    let s = 0.85 + 0.3 * fbm_p(x as f32 * 0.15, r as f32 * 0.2, 2, 0.0);
+                    let s = 0.85 + 0.3 * fbm_p(xc * 0.15, y * 0.2, 2, 0.0);
                     set!(k, HILL, 0.045 * s, 0.06 * s, 0.14 * s, 0.1);
                 }
                 if xc < SHORE && y >= ridge_f(xc) {
@@ -199,25 +199,25 @@ impl GangaurGhat {
             let mid = (x0 + x1) * 0.5;
             let tw = (x1 - x0) * 0.55;
             let cw = 1.6f32.max(1.8 * sc);
-            let r_start = ((top - 5.0 * sc).floor() as isize).max(0) as usize;
-            let r_end = (base.ceil() as usize).min(H);
-            let x_start = (x0.floor() as isize).max(0) as usize;
-            let x_end = (x1.ceil() as isize).min(W as isize) as usize;
+            let r_start = (((top - 5.0 * sc) * SCALE).floor() as isize).max(0) as usize;
+            let r_end = ((base * SCALE).ceil() as usize).min(H);
+            let x_start = ((x0 * SCALE).floor() as isize).max(0) as usize;
+            let x_end = ((x1 * SCALE).ceil() as isize).min(W as isize) as usize;
             for r in r_start..r_end {
-                if r as f32 >= base {
+                let y = (r as f32 + 0.5) * INV_S;
+                if y >= base {
                     continue;
                 }
                 for x in x_start..x_end {
-                    if (x as f32) >= x1 {
+                    let xc = (x as f32 + 0.5) * INV_S;
+                    if xc >= x1 {
                         continue;
                     }
                     let k = r * W + x;
-                    let xc = x as f32 + 0.5;
-                    let y = r as f32 + 0.5;
                     let mut inside = y >= top;
                     let mut part = 0u8;
                     if !inside {
-                        if style == 0 && y >= top - 1.0 && (x & 1) == 0 {
+                        if style == 0 && y >= top - 1.0 && ((xc.floor() as i32) & 1) == 0 {
                             inside = true;
                             part = 1;
                         }
@@ -315,11 +315,11 @@ impl GangaurGhat {
         let tb = 33.0f32;
         let th = 19.0f32;
         let tw = 5.5f32;
-        for r in ((tb - th - 3.0).floor() as usize)..((tb + 4.0) as usize) {
-            for x in ((tx - 12.0).floor() as usize)..((tx + 12.0) as usize) {
+        for r in (((tb - th - 3.0) * SCALE).floor() as usize)..(((tb + 4.0) * SCALE).ceil() as usize) {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in (((tx - 12.0) * SCALE).floor() as usize)..(((tx + 12.0) * SCALE).ceil() as usize) {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
-                let y = r as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let h = tb - y;
                 let dx = xc - tx;
                 let f = h / th;
@@ -370,11 +370,11 @@ impl GangaurGhat {
             }
             best
         };
-        for r in 24..(gb as usize + 1) {
-            for x in (g0 as usize - 2)..(g1 as usize + 2) {
+        for r in ((24.0 * SCALE) as usize)..((gb * SCALE).ceil() as usize + 1) {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in (((g0 - 2.0) * SCALE) as usize)..(((g1 + 2.0) * SCALE) as usize) {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
-                let y = r as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let mut inside = xc >= g0 && xc < g1 && y >= gt && y < gb;
                 let mut l = 1.0f32;
                 let mut dome = false;
@@ -387,7 +387,7 @@ impl GangaurGhat {
                 }
                 if y >= gt - 2.0 && y < gt && xc >= g0 && xc < g1 {
                     inside = true;
-                    l = if x % 3 == 0 && y < gt - 1.0 { 0.5 } else { 0.95 };
+                    l = if (xc.floor() as i32) % 3 == 0 && y < gt - 1.0 { 0.5 } else { 0.95 };
                 }
                 for cx in [g0 + 2.5, GX, g1 - 2.5] {
                     let big = if cx == GX { 1.6 } else { 1.15 };
@@ -472,20 +472,20 @@ impl GangaurGhat {
             bulbs.push(Bulb { bx: cx, by: spring - ro * end.sin(), ph: hash(cx as i32, 5) * 40.0 });
         }
 
-        for r in (gb as usize)..(HZ as usize) {
-            let y = r as f32 + 0.5;
+        for r in ((gb * SCALE).round() as usize)..((HZ * SCALE).round() as usize) {
+            let y = (r as f32 + 0.5) * INV_S;
             let half = 26.0 + (y - gb) * 1.3;
-            for x in ((GX - half).floor() as usize)..((GX + half).ceil() as usize) {
+            for x in (((GX - half) * SCALE).floor() as usize)..(((GX + half) * SCALE).ceil() as usize) {
                 if x >= W {
                     continue;
                 }
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let q = (xc - GX) / 26.0;
                 let warm = (-q * q).exp() * (1.0 - 0.05 * (y - gb));
-                let tread = (r - gb as usize) % 2 == 0;
+                let tread = ((y - gb).floor() as i32) % 2 == 0;
                 let l = (if tread { 1.0 } else { 0.38 }) * (0.55 + 0.45 * warm);
-                let wet = if r >= HZ as usize - 1 { 0.6 } else { 1.0 };
+                let wet = if y >= HZ - 1.0 { 0.6 } else { 1.0 };
                 set!(k, STEP, mix(0.42, 0.95, warm) * l * wet, mix(0.47, 0.68, warm) * l * wet, mix(0.62, 0.4, warm) * l * wet, 0.14);
             }
         }
@@ -496,11 +496,11 @@ impl GangaurGhat {
         ];
         for &(x0, x1, top) in &wings {
             let mid = (x0 + x1) * 0.5;
-            for r in ((top - 5.0).floor() as usize)..(FAR as usize) {
-                for x in (x0.floor() as usize)..((x1 as usize).min(W)) {
+            for r in (((top - 5.0) * SCALE).floor() as usize)..((FAR * SCALE).round() as usize) {
+                let y = (r as f32 + 0.5) * INV_S;
+                for x in ((x0 * SCALE).floor() as usize)..(((x1 * SCALE).ceil() as usize).min(W)) {
                     let k = r * W + x;
-                    let xc = x as f32 + 0.5;
-                    let y = r as f32 + 0.5;
+                    let xc = (x as f32 + 0.5) * INV_S;
                     let mut inside = y >= top;
                     if top < 48.0 {
                         let dx = (xc - mid).abs() / 2.2;
@@ -518,7 +518,11 @@ impl GangaurGhat {
                         * (if y < top + 1.0 { 1.15 } else { 1.0 })
                         * (1.0 - 0.35 * smooth(top, FAR, y));
                     set!(k, PALACE, 0.6 * l, 0.46 * l, 0.32 * l, 0.14);
-                    if y > top + 1.5 && y < FAR - 1.5 && (x - x0.floor() as usize) % 3 == 1 && (FAR as usize - r) % 2 == 0 {
+                    if y > top + 1.5
+                        && y < FAR - 1.5
+                        && ((xc - x0).floor() as i32).rem_euclid(3) == 1
+                        && ((FAR - y).floor() as i32).rem_euclid(2) == 0
+                    {
                         let lit = hash((x * 3) as i32, (r * 11) as i32) < 0.75;
                         if lit {
                             set!(k, PALACE, 1.0, 0.84, 0.5, 0.14);
@@ -529,7 +533,7 @@ impl GangaurGhat {
                 }
             }
             let mut x = x0 + 1.5;
-            while x < (W as f32).min(x1 - 1.0) {
+            while x < 200.0f32.min(x1 - 1.0) {
                 bulbs.push(Bulb { bx: x, by: top + 0.5, ph: hash(x as i32, 909) * 40.0 });
                 x += 3.0;
             }
@@ -586,17 +590,18 @@ impl GangaurGhat {
         }
     }
 
+    #[inline(always)]
     fn add_glow(&mut self, fx: f32, fy: f32, core: f32, halo: f32, amp: f32, c: [f32; 3]) {
-        let rad = (halo * 3.0).ceil() as isize;
-        let r0 = ((fy.floor() as isize) - rad).clamp(0, H as isize) as usize;
-        let r1 = ((fy.ceil() as isize) + rad).clamp(0, H as isize) as usize;
-        let x0 = ((fx.floor() as isize) - rad).clamp(0, W as isize) as usize;
-        let x1 = ((fx.ceil() as isize) + rad).clamp(0, W as isize) as usize;
+        let rad = halo * 3.0;
+        let r0 = ((fy - rad) * SCALE).floor().max(0.0).min(H as f32) as usize;
+        let r1 = ((fy + rad) * SCALE).ceil().max(0.0).min(H as f32) as usize;
+        let x0 = ((fx - rad) * SCALE).floor().max(0.0).min(W as f32) as usize;
+        let x1 = ((fx + rad) * SCALE).ceil().max(0.0).min(W as f32) as usize;
         for r in r0..r1 {
+            let dy = (r as f32 + 0.5) * INV_S - fy;
             for x in x0..x1 {
                 let k = r * W + x;
-                let dx = x as f32 + 0.5 - fx;
-                let dy = r as f32 + 0.5 - fy;
+                let dx = (x as f32 + 0.5) * INV_S - fx;
                 let d = (dx * dx + dy * dy).sqrt();
                 let h = (-((d / core).powi(2))).exp() * 1.8 * amp;
                 let v = (-d / halo).exp() * 0.3 * amp;
@@ -607,18 +612,19 @@ impl GangaurGhat {
         }
     }
 
+    #[inline(always)]
     fn add_streak(&mut self, fx: f32, y0: f32, width: f32, len: f32, amp: f32) {
-        let r0 = (y0.floor() as isize).clamp(0, H as isize) as usize;
-        let x0 = ((fx - 3.0 * width - 1.0).floor() as isize).clamp(0, W as isize) as usize;
-        let x1 = ((fx + 3.0 * width + 1.0).ceil() as isize).clamp(0, W as isize) as usize;
+        let r0 = (y0 * SCALE).floor().max(0.0).min(H as f32) as usize;
+        let x0 = ((fx - 3.0 * width - 1.0) * SCALE).floor().max(0.0).min(W as f32) as usize;
+        let x1 = ((fx + 3.0 * width + 1.0) * SCALE).ceil().max(0.0).min(W as f32) as usize;
         for r in r0..H {
-            let dy = r as f32 + 0.5 - y0;
+            let dy = (r as f32 + 0.5) * INV_S - y0;
             let a = (-dy / len).exp() * amp * smooth(-0.5, 1.0, dy);
             if a < 0.01 {
                 break;
             }
             for x in x0..x1 {
-                let q = (x as f32 + 0.5 - fx) / width;
+                let q = ((x as f32 + 0.5) * INV_S - fx) / width;
                 self.dref[r * W + x] += a * (-q * q).exp();
             }
         }
@@ -631,8 +637,8 @@ impl GangaurGhat {
         self.dref.fill(0.0);
 
         for b in &self.bulbs {
-            let x = b.bx.floor() as isize;
-            let r = b.by.floor() as isize;
+            let x = (b.bx * SCALE).floor() as isize;
+            let r = (b.by * SCALE).floor() as isize;
             if x < 1 || x >= (W - 1) as isize || r < 1 || r >= (H - 1) as isize {
                 continue;
             }
@@ -652,10 +658,10 @@ impl GangaurGhat {
 
         for i in 0..self.diyas.len() {
             let d = &self.diyas[i];
-            let near = (d.y0 - HZ) / (H as f32 - HZ);
+            let near = (d.y0 - HZ) / (100.0 - HZ);
             let x = (d.x0 + d.dir * t * (0.35 + 0.8 * near)).rem_euclid(260.0) - 30.0;
             let y = d.y0 + (1.0 + 1.6 * near) * (x * 0.045 + d.ph).sin();
-            if x < -3.0 || x > W as f32 + 3.0 || y < wl_f(x) + 1.0 {
+            if x < -3.0 || x > 203.0 || y < wl_f(x) + 1.0 {
                 continue;
             }
             let fl = 0.78 + 0.22 * (t * 9.0 + d.ph).sin() * (t * 5.3 + d.ph * 2.0).sin();
@@ -663,10 +669,12 @@ impl GangaurGhat {
             let ph = d.ph;
             let _ = ph;
             self.add_glow(x, y - 0.4, 0.5 + 0.45 * s, 0.9 + 1.8 * s, fl * 1.3, FLAME);
-            let cr = y.floor() as isize;
+            let cr = (y * SCALE).floor() as isize;
             if cr >= 0 && cr < H as isize {
-                let x_a = ((x - 0.8 - s).floor() as isize).clamp(0, (W - 1) as isize);
-                let x_b = ((x + 0.8 + s).floor() as isize).clamp(-1, (W - 1) as isize);
+                let x_a = ((x - 0.8 - s) * SCALE).floor() as isize;
+                let x_b = ((x + 0.8 + s) * SCALE).floor() as isize;
+                let x_a = x_a.clamp(0, (W - 1) as isize);
+                let x_b = x_b.clamp(-1, (W - 1) as isize);
                 for xx in x_a..=x_b {
                     let k = cr as usize * W + xx as usize;
                     self.dyn_r[k] += 0.28 * fl;
@@ -678,9 +686,10 @@ impl GangaurGhat {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
+                let xf = (x as f32 + 0.5) * INV_S;
                 let m = self.mat[k];
                 let mut cr = self.s_r[k];
                 let mut cg = self.s_g[k];
@@ -690,7 +699,7 @@ impl GangaurGhat {
                 let mut star = false;
 
                 if m == SKY && y < 48.0 && hash(x as i32, (r * 3 + 11) as i32) > 0.986 {
-                    let dm = ((x as f32 - MOON_X).powi(2) + (y - MOON_Y).powi(2)).sqrt();
+                    let dm = ((xf - MOON_X).powi(2) + (y - MOON_Y).powi(2)).sqrt();
                     let tw = (0.45 + 0.4 * (t * (1.2 + hash(x as i32, r as i32) * 2.5) + hash(r as i32, x as i32) * 6.28).sin())
                         * smooth(48.0, 18.0, y)
                         * smooth(6.0, 16.0, dm);
@@ -701,10 +710,9 @@ impl GangaurGhat {
                         star = true;
                     }
                 } else if m == WATER {
-                    let wl = wl_f(x as f32 + 0.5);
+                    let wl = wl_f(xf);
                     let d = y - wl;
-                    let v = (y - FAR) / (H as f32 - FAR);
-                    let xf = x as f32;
+                    let v = (y - FAR) / (100.0 - FAR);
                     let w = 0.6 * noise_p(xf * 0.05 + t * 0.07, y * 0.45 - t * 0.4, 0)
                         + 0.4 * noise_p(xf * 0.16 - t * 0.13, y * 0.95 - t * 0.85, 0);
                     let swell = 0.55 + 0.9 * w;
@@ -713,13 +721,13 @@ impl GangaurGhat {
                     cb = 0.12 * swell;
                     let wx = (noise_p(xf * 0.05 + 7.0, y * 0.35 - t * 0.6, 0) - 0.5) * (1.5 + 4.0 * v);
                     let wy = (noise_p(xf * 0.09 + 3.0, y * 0.6 - t * 0.9, 0) - 0.5) * (1.0 + 2.5 * v);
-                    let ym = wl - d * 0.92 - 0.6 + wy;
-                    let sx = ((xf + wx).round() as isize).clamp(0, (W - 1) as isize) as usize;
+                    let ym = (wl - d * 0.92 - 0.6 + wy) * SCALE;
+                    let sx = (((xf + wx) * SCALE - 0.5).round() as isize).clamp(0, (W - 1) as isize) as usize;
                     if ym >= 0.0 {
                         let q = (ym.floor() as usize).min(H - 1) * W + sx;
                         if self.mat[q] != WATER {
                             let dash = smooth(0.3, 0.75, noise_p(xf * 0.09 + 3.0, y * 0.9 - t * 1.0, 0));
-                            let da = (0.12 + 0.88 * dash) * (0.85 - 0.3 * smooth(HZ, H as f32, y));
+                            let da = (0.12 + 0.88 * dash) * (0.85 - 0.3 * smooth(HZ, 100.0, y));
                             let sp = self.s_r[q].max(self.s_g[q]).max(self.s_b[q]);
                             let keep = (0.24 + 0.55 * smooth(0.5, 0.9, self.s_r[q] - self.s_b[q] + 0.6)) * if sp > 1.0 { 1.0 / sp } else { 1.0 };
                             cr += (self.s_r[q] * keep + self.dyn_r[q]) * da;
@@ -732,7 +740,7 @@ impl GangaurGhat {
                     cg += fl * FLAME[1];
                     cb += fl * FLAME[2];
                     floor = 0.12;
-                    fade = smooth((H + 4) as f32, (H - 14) as f32, y);
+                    fade = smooth(104.0, 86.0, y);
                 }
 
                 cr += self.dyn_r[k];

@@ -1,21 +1,24 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, PI, TAU, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, PI,
+    SCALE, TAU, W,
 };
 
+const LOG_W: f32 = 200.0;
+const LOG_H: f32 = 100.0;
 const CX: f32 = 128.0;
-const BASE: usize = 68;
+const BASE: usize = 102;
 const BASE_F: f32 = 68.0;
-const HZ: usize = 60;
+const HZ: usize = 90;
 const HZ_F: f32 = 60.0;
 const S: f32 = 0.7;
 const SUN_X: f32 = 36.0;
 const SUN_Y: f32 = 40.0;
-const MX: i32 = 45;
-const MB: i32 = 67;
+const MX: f32 = 45.0;
+const MB: f32 = 67.0;
 const KR: f32 = 1.55;
 
 const CW: usize = 400;
-const CH: usize = 50;
+const CH: usize = 75;
 const HWD: usize = 400;
 
 const SKY: u8 = 0;
@@ -196,8 +199,8 @@ fn taj(x: f32, y: f32) -> Option<(f32, f32)> {
 }
 
 fn mosque(xc: f32, y: f32) -> i8 {
-    let mb = MB as f32;
-    let dx = xc - MX as f32;
+    let mb = MB;
+    let dx = xc - MX;
     let ax = dx.abs();
     if y >= mb - 2.5 && y < mb && ax <= 22.0 {
         return 0;
@@ -360,7 +363,7 @@ impl TajDawn {
         let mut cloud = vec![0.0f32; CW * CH];
         let mut cloud_lit = vec![0.0f32; CW * CH];
         for r in 0..CH {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
                 let d = cdens(x as f32, y);
                 cloud[r * CW + x] = smooth(0.46, 0.66, d);
@@ -375,7 +378,7 @@ impl TajDawn {
         let mut crowns = Vec::new();
         let mut x_c = -12.0f32;
         let mut i_c = 0i32;
-        while x_c < W as f32 + 12.0 {
+        while x_c < LOG_W + 12.0 {
             let rad = 3.0 + hash(i_c, 61) * 4.5;
             crowns.push((x_c, 60.5 - hash(i_c, 62) * 2.5 - 2.5 * fbm(x_c * 0.03, 2.0, 2) + rad * 0.35, rad));
             x_c += 4.0 + hash(i_c, 60) * 5.0;
@@ -383,16 +386,17 @@ impl TajDawn {
         }
         let mut tops = vec![0.0f32; W];
         for x in 0..W {
+            let xc = (x as f32 + 0.5) * INV_S;
             let mut t0 = 64.0f32;
             for &(cx, cy, rad) in &crowns {
-                let dx = x as f32 + 0.5 - cx;
+                let dx = xc - cx;
                 if dx.abs() < rad {
                     t0 = t0.min(cy - (rad * rad - dx * dx).sqrt() * 0.75);
                 }
             }
-            tops[x] = t0 - 0.6 * fbm(x as f32 * 0.5, 7.0, 2);
+            tops[x] = t0 - 0.6 * fbm(xc * 0.5, 7.0, 2);
         }
-        let tree_top = |x: f32| tops[(x.floor() as i32).clamp(0, W as i32 - 1) as usize];
+        let tree_top = |x: f32| tops[((x * SCALE).floor() as i32).clamp(0, W as i32 - 1) as usize];
         let pool_half = |y: f32| 0.5 * (y - HZ_F) + 1.0;
         let walk_half = |y: f32| 0.7 * (y - HZ_F) + 1.5;
 
@@ -435,9 +439,14 @@ impl TajDawn {
         };
 
         let mut mq = vec![-1i8; N];
-        for r in (MB - 27)..MB {
-            for x in (MX - 24)..=(MX + 24) {
-                mq[r as usize * W + x as usize] = mosque(x as f32 + 0.5, r as f32 + 0.5);
+        let mr0 = ((MB - 27.0) * SCALE).floor() as usize;
+        let mr1 = (MB * SCALE).ceil() as usize;
+        let mx0 = ((MX - 24.0) * SCALE).floor() as usize;
+        let mx1 = ((MX + 24.0) * SCALE).ceil() as usize;
+        for r in mr0..mr1 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in mx0..=mx1 {
+                mq[r * W + x] = mosque((x as f32 + 0.5) * INV_S, y);
             }
         }
 
@@ -450,10 +459,10 @@ impl TajDawn {
         let mut glow_a = vec![0.0f32; N];
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
+                let xc = (x as f32 + 0.5) * INV_S;
                 let mut m = SKY;
                 let mut cr = 0.0f32;
                 let mut cg = 0.0f32;
@@ -503,13 +512,13 @@ impl TajDawn {
                     fl = 0.1;
                     hz = 0.8;
                 } else if m == LAWN {
-                    let v = (y - BASE_F) / (H as f32 - BASE_F);
+                    let v = (y - BASE_F) / (LOG_H - BASE_F);
                     let u = (xc - CX) / (y - HZ_F);
                     let tex = fbm(u * 3.0, 40.0 / (y - HZ_F), 3);
                     let stripe = if ((u * 1.4).floor() as i32 & 1) != 0 { 1.0 } else { 0.55 };
                     let mut lit = (0.6 + 0.4 * (-(xc - SUN_X).abs() / 60.0).exp()) * stripe * (0.85 + 0.3 * tex);
                     lit *= shadow_at(xc, y);
-                    let vig = 1.0 - 0.45 * smooth(0.5, 1.0, v) * (0.6 + 0.4 * smooth(40.0, 0.0, xc.min(W as f32 - xc)));
+                    let vig = 1.0 - 0.45 * smooth(0.5, 1.0, v) * (0.6 + 0.4 * smooth(40.0, 0.0, xc.min(LOG_W - xc)));
                     let fall = 1.0 - 0.35 * v;
                     let warm = (-(xc - SUN_X).abs() / 80.0).exp();
                     let amb = 0.75 + 0.5 * stripe - 0.25 * v;
@@ -524,7 +533,7 @@ impl TajDawn {
                     fl = 0.1;
                     hz = 0.7 * (1.0 - v);
                 } else if m == WALK {
-                    let v = (y - BASE_F) / (H as f32 - BASE_F);
+                    let v = (y - BASE_F) / (LOG_H - BASE_F);
                     let lit = if xc < CX { 1.0 } else { 0.86 };
                     let joint = (if (90.0 / (y - HZ_F)) % 1.0 < 0.14 { 0.72 } else { 1.0 }) * (0.5 + 0.5 * shadow_at(xc, y));
                     cr = (0.78 - 0.22 * v) * lit * joint;
@@ -547,7 +556,7 @@ impl TajDawn {
                     } else {
                         [0.31, 0.13, 0.15]
                     };
-                    let air = 0.06 + 0.3 * smooth(MB as f32 - 8.0, MB as f32, y);
+                    let air = 0.06 + 0.3 * smooth(MB - 8.0, MB, y);
                     cr = mix(a[0], 0.62, air);
                     cg = mix(a[1], 0.44, air);
                     cb = mix(a[2], 0.5, air);
@@ -615,12 +624,12 @@ impl TajDawn {
         for tr in &trees {
             let top = tr.base - tr.h;
             let sun_side = if tr.x < CX { 0.9 } else { 0.6 };
-            let r0 = (top.floor() as i32).max(0) as usize;
-            let r1 = ((tr.base + 0.6).ceil() as usize).min(H);
-            let x0 = ((tr.x - tr.w - 2.0).floor() as i32).max(0) as usize;
-            let x1 = ((tr.x + tr.w + 2.0).ceil() as usize).min(W);
+            let r0 = ((top * SCALE).floor() as i32).max(0) as usize;
+            let r1 = (((tr.base + 0.6) * SCALE).ceil() as usize).min(H);
+            let x0 = (((tr.x - tr.w - 2.0) * SCALE).floor() as i32).max(0) as usize;
+            let x1 = (((tr.x + tr.w + 2.0) * SCALE).ceil() as usize).min(W);
             for r in r0..r1 {
-                let y = r as f32 + 0.5;
+                let y = (r as f32 + 0.5) * INV_S;
                 let u = (tr.base - y) / tr.h;
                 if u > 1.0 {
                     continue;
@@ -633,7 +642,7 @@ impl TajDawn {
                     ((1.0 - u) / 0.7).powf(0.8)
                 };
                 for x in x0..x1 {
-                    let xc = x as f32 + 0.5;
+                    let xc = (x as f32 + 0.5) * INV_S;
                     let n = noise(xc * 0.9, y * 0.55 + tr.s);
                     let hw = tr.w * p * (0.88 + 0.26 * n) + 0.35;
                     let dx = (xc - tr.x) / hw;
@@ -669,14 +678,16 @@ impl TajDawn {
         let mut haze1 = vec![0.0f32; HWD * H];
         let mut haze2 = vec![0.0f32; HWD * H];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..HWD {
-                haze1[r * HWD + x] = smooth(0.4, 0.75, fbm_wrap(x as f32 * 0.018, r as f32 * 0.09, 4, (HWD as f32 * 0.018) as i32, 0));
-                haze2[r * HWD + x] = smooth(0.42, 0.8, fbm_wrap(x as f32 * 0.04 + 7.0, r as f32 * 0.16 + 3.0, 3, (HWD as f32 * 0.04) as i32, 0));
+                haze1[r * HWD + x] = smooth(0.4, 0.75, fbm_wrap(x as f32 * 0.018, y * 0.09, 4, (HWD as f32 * 0.018) as i32, 0));
+                haze2[r * HWD + x] = smooth(0.42, 0.8, fbm_wrap(x as f32 * 0.04 + 7.0, y * 0.16 + 3.0, 3, (HWD as f32 * 0.04) as i32, 0));
             }
         }
         let mut haze_row = vec![0.0f32; H];
         for r in 0..H {
-            haze_row[r] = 0.03 + 0.42 * (-(r as f32 + 0.5 - 63.0).abs() / 6.0).exp();
+            let y = (r as f32 + 0.5) * INV_S;
+            haze_row[r] = 0.03 + 0.42 * (-(y - 63.0).abs() / 6.0).exp();
         }
         let birds = [
             (58.0 + hash(0, 40) * 4.0, 30.0 + hash(0, 41) * 2.0, hash(0, 42) * 6.28),
@@ -735,9 +746,10 @@ impl TajDawn {
         }
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let hr = self.haze_row[r];
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let m = self.mat[k];
                 let mut cr;
@@ -747,10 +759,10 @@ impl TajDawn {
                 let mut fade = 1.0f32;
 
                 if m == POOL {
-                    let depth = (y - BASE_F) / (H as f32 - BASE_F);
-                    let wob = (y * 1.9 - t * 2.4 + (x as f32 * 0.11 + t * 0.7).sin() * 1.5).sin() * (0.2 + 0.7 * depth);
-                    let sx = ((x as f32 + wob).round() as i32).clamp(0, W as i32 - 1) as usize;
-                    let sr = ((BASE_F - 0.5 - (y - BASE_F) * KR - if (x as f32 * 0.3 + t * 1.3 + y).sin() > 0.6 { 1.0 } else { 0.0 })
+                    let depth = (y - BASE_F) / (LOG_H - BASE_F);
+                    let wob = (y * 1.9 - t * 2.4 + (px * 0.11 + t * 0.7).sin() * 1.5).sin() * (0.2 + 0.7 * depth);
+                    let sx = (((px + wob) * SCALE).round() as i32).clamp(0, W as i32 - 1) as usize;
+                    let sr = (((BASE_F - 0.5 - (y - BASE_F) * KR - if (px * 0.3 + t * 1.3 + y).sin() > 0.6 { 1.0 } else { 0.0 }) * SCALE)
                         .round() as i32)
                         .clamp(0, BASE as i32 - 1) as usize;
                     let j = sr * W + sx;
@@ -759,14 +771,14 @@ impl TajDawn {
                     cr = self.rr_buf[j] * dim * 0.9;
                     cg = self.rg_buf[j] * dim * 0.94;
                     cb = self.rb_buf[j] * dim + 0.05;
-                    let w = noise(x as f32 * 0.12 + t * 0.15, y * 0.9 - t * 0.9);
+                    let w = noise(px * 0.12 + t * 0.15, y * 0.9 - t * 0.9);
                     let glint = smooth(0.75, 0.95, w) * 0.14;
                     cr += glint;
                     cg += glint * 0.85;
                     cb += glint * 0.75;
-                    if r > BASE && r <= BASE + 4 {
-                        let gl = smooth(0.62, 0.85, noise(x as f32 * 0.55 - t * 0.9, r as f32 * 2.7 + t * 0.2))
-                            * (0.5 - 0.08 * (r - BASE) as f32);
+                    if y > BASE_F && y <= BASE_F + 4.0 {
+                        let gl = smooth(0.62, 0.85, noise(px * 0.55 - t * 0.9, y * 2.7 + t * 0.2))
+                            * (0.5 - 0.08 * (y - BASE_F));
                         cr += gl;
                         cg += gl * 0.85;
                         cb += gl * 0.6;
@@ -776,7 +788,7 @@ impl TajDawn {
                         cg += 0.16;
                         cb += 0.12;
                     }
-                    fade = 0.8 + 0.2 * smooth(H as f32 + 2.0, H as f32 - 6.0, y);
+                    fade = 0.8 + 0.2 * smooth(LOG_H + 2.0, LOG_H - 6.0, y);
                 } else {
                     cr = self.r_buf[k];
                     cg = self.g_buf[k];
@@ -786,8 +798,8 @@ impl TajDawn {
                         cr += ga;
                         cg += ga * 0.78;
                         cb += ga * 0.48;
-                        if y < CH as f32 {
-                            let sx = x as f32 + cd;
+                        if r < CH {
+                            let sx = px + cd;
                             let ix_f = sx.floor();
                             let fx = sx - ix_f;
                             let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
@@ -811,14 +823,14 @@ impl TajDawn {
                                 cb = mix(cb, kb, a);
                             }
                         }
-                        if r < 24 && x > 96 && hash(x as i32, r as i32 * 3 + 11) > 0.988 {
+                        if y < 24.0 && px > 96.0 && hash(x as i32, r as i32 * 3 + 11) > 0.988 {
                             let tw = 0.7 + 0.3 * (t * (1.2 + hash(x as i32, r as i32) * 2.0) + hash(r as i32, x as i32) * 6.28).sin();
-                            let s = tw * 0.62 * smooth(24.0, 8.0, r as f32) * smooth(96.0, 140.0, x as f32);
+                            let s = tw * 0.62 * smooth(24.0, 8.0, y) * smooth(96.0, 140.0, px);
                             cr = cr.max(s * 0.85);
                             cg = cg.max(s * 0.85);
                             cb = cb.max(s);
                         }
-                        let dx = x as f32 + 0.5 - SUN_X;
+                        let dx = px - SUN_X;
                         let dy = y - SUN_Y;
                         let dd = dx * dx + dy * dy;
                         if dd < 22.0 {
@@ -828,8 +840,8 @@ impl TajDawn {
                             cb = mix(cb, 0.86, a);
                         }
                         for i in 0..3 {
-                            let ox = bx[i].round() as i32 - x as i32;
-                            let oy = by[i].round() as i32 - r as i32;
+                            let ox = (bx[i] * SCALE).round() as i32 - x as i32;
+                            let oy = (by[i] * SCALE).round() as i32 - r as i32;
                             if ox < -2 || ox > 2 {
                                 continue;
                             }
@@ -852,8 +864,8 @@ impl TajDawn {
                 let hw = self.haze_w[k];
                 if hw > 0.0 || m == POOL {
                     let a = (if m == POOL { 0.12 } else { hw }) * hr;
-                    let sx1 = (x as f32 + d1).rem_euclid(HWD as f32) as usize;
-                    let sx2 = (x as f32 + d2).rem_euclid(HWD as f32) as usize;
+                    let sx1 = (px + d1).rem_euclid(HWD as f32) as usize;
+                    let sx2 = (px + d2).rem_euclid(HWD as f32) as usize;
                     let i1 = r * HWD + sx1;
                     let i2 = r * HWD + sx2;
                     let hz = a * (0.35 + 0.75 * self.haze1[i1] + 0.45 * self.haze2[i2]);

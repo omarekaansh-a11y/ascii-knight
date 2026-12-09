@@ -1,6 +1,8 @@
-pub const W: usize = 200;
-pub const H: usize = 100;
+pub const W: usize = 300;
+pub const H: usize = 150;
 pub const N: usize = W * H;
+pub const INV_S: f32 = 2.0 / 3.0;
+pub const SCALE: f32 = 1.5;
 pub const TAU: f32 = core::f32::consts::TAU;
 pub const PI: f32 = core::f32::consts::PI;
 

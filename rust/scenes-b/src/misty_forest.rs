@@ -1,5 +1,6 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, write_halftone_cell, PaletteLut, BAYER, H, INV_S,
+    N, SCALE, W,
 };
 
 const SUN_X: f32 = 146.0;
@@ -8,8 +9,8 @@ const SUN_R: f32 = 3.4;
 const SKY: i8 = -1;
 const FLOOR: i8 = 5;
 const GIANT: i8 = 6;
-const FW: usize = 400;
-const CH: usize = 46;
+const FW: usize = 600;
+const CH_R: usize = 69;
 const RA: usize = 720;
 
 const PALETTE: [[u8; 3]; 32] = [
@@ -95,35 +96,35 @@ impl MistyForest {
             };
             let mut base = [0.0f32; W];
             for x in 0..W {
-                base[x] = ridge(x as f32);
+                base[x] = ridge((x as f32 + 0.5) * INV_S);
             }
             fill.fill(0);
             spire.fill(0);
             for x in 0..W {
-                for r in (base[x].floor().max(0.0) as usize)..H {
+                for r in (base[x] * SCALE).floor().max(0.0) as usize..H {
                     fill[r * W + x] = 1;
                 }
             }
             let mut tx = -2.0 + hash(i as i32, 1) * gap;
-            while tx < W as f32 + 2.0 {
+            while tx < 202.0 {
                 if !(i == NEAR_IDX && tx > 92.0 && tx < 140.0) {
                     let th = h0 + (h1 - h0) * hash((tx * 7.0) as i32, i as i32 + 5);
                     let r_tx = ridge(tx);
                     let tip = r_tx - th;
                     let tier = 2.0 + th * 0.12;
-                    let r_start = tip.floor().max(0.0) as usize;
-                    let r_end = (r_tx + 2.0).min(H as f32) as usize;
+                    let r_start = (tip * SCALE).floor().max(0.0) as usize;
+                    let r_end = ((r_tx + 2.0) * SCALE).ceil().min(H as f32) as usize;
                     for r in r_start..r_end {
-                        let d = r as f32 + 0.5 - tip;
+                        let d = (r as f32 + 0.5) * INV_S - tip;
                         if d < 0.0 {
                             continue;
                         }
                         let saw = d.rem_euclid(tier) / tier;
                         let half = d * 0.3 * (0.6 + 0.5 * saw) + 0.35;
-                        let x_start = (tx - half).floor().max(0.0) as usize;
-                        let x_end = (tx + half).ceil().min((W - 1) as f32) as usize;
+                        let x_start = ((tx - half) * SCALE).floor().max(0.0) as usize;
+                        let x_end = ((tx + half) * SCALE).ceil().min((W - 1) as f32) as usize;
                         for x in x_start..=x_end {
-                            let dx = (x as f32 + 0.5 - tx).abs();
+                            let dx = ((x as f32 + 0.5) * INV_S - tx).abs();
                             if dx > half {
                                 continue;
                             }
@@ -139,11 +140,11 @@ impl MistyForest {
                 tx += gap * (0.7 + hash(tx as i32, i as i32 + 3) * 0.7);
             }
 
-            let mut top = [H as f32; W];
+            let mut top = [100.0f32; W];
             for x in 0..W {
                 for r in 0..H {
                     if fill[r * W + x] != 0 {
-                        top[x] = r as f32;
+                        top[x] = (r as f32 + 0.5) * INV_S;
                         break;
                     }
                 }
@@ -151,17 +152,18 @@ impl MistyForest {
             let mut line = [0.0f32; W];
             for x in 0..W {
                 let mut s = 0.0f32;
-                for d in -3i32..=3 {
+                for d in -4i32..=4 {
                     let xi = (x as i32 + d).clamp(0, W as i32 - 1) as usize;
                     s += top[xi];
                 }
-                line[x] = (s / 7.0).max(top[x]);
+                line[x] = (s / 9.0).max(top[x]);
             }
 
             let open = |xx: i32, rr: i32, fill: &[u8]| -> bool {
                 xx >= 0 && xx < W as i32 && (rr < 0 || fill[(rr as usize) * W + (xx as usize)] == 0)
             };
             for r in 0..H {
+                let y = (r as f32 + 0.5) * INV_S;
                 for x in 0..W {
                     let k = r * W + x;
                     if fill[k] == 0 {
@@ -171,9 +173,9 @@ impl MistyForest {
                     if i != NEAR_IDX {
                         tex[k] = 0.0;
                     }
-                    below[k] = r as f32 + 0.5 - line[x];
+                    below[k] = y - line[x];
                     ground[k] = base[x];
-                    let toward = if (x as f32) < SUN_X { 1 } else { -1 };
+                    let toward = if (x as f32 + 0.5) * INV_S < SUN_X { 1 } else { -1 };
                     edge[k] = if open(x as i32 + toward, r as i32, &fill) || open(x as i32, r as i32 - 1, &fill) {
                         1.0
                     } else if open(x as i32 + 2 * toward, r as i32, &fill) {
@@ -187,16 +189,18 @@ impl MistyForest {
 
         let mut giant = vec![0u8; N];
         for &(gx, tip, spread, tier) in &[(9.0f32, -12.0f32, 15.0f32, 7.0f32), (192.0, 12.0, 7.0, 5.0)] {
-            for r in (tip.floor().max(0.0) as usize)..H {
-                let d = r as f32 + 0.5 - tip;
+            for r in (tip * SCALE).floor().max(0.0) as usize..H {
+                let y = (r as f32 + 0.5) * INV_S;
+                let d = y - tip;
                 let saw = d.rem_euclid(tier) / tier;
                 let half = (spread * (0.5 + 0.5 * saw)).min(d * 0.34 * (0.45 + 0.7 * saw) + 0.5);
-                let x_start = (gx - half).floor().max(0.0) as usize;
-                let x_end = (gx + half).ceil().min((W - 1) as f32) as usize;
+                let x_start = ((gx - half) * SCALE).floor().max(0.0) as usize;
+                let x_end = ((gx + half) * SCALE).ceil().min((W - 1) as f32) as usize;
                 for x in x_start..=x_end {
-                    let dx = (x as f32 + 0.5 - gx).abs();
-                    let outer = if (x as f32 + 0.5 - gx) * (gx - W as f32 / 2.0) > 0.0 { 1.6 } else { 1.0 };
-                    let ragged = half * outer * (0.82 + 0.3 * noise_p(x as f32 * 0.5, r as f32 * 0.4, 0));
+                    let px = (x as f32 + 0.5) * INV_S;
+                    let dx = (px - gx).abs();
+                    let outer = if (px - gx) * (gx - 100.0) > 0.0 { 1.6 } else { 1.0 };
+                    let ragged = half * outer * (0.82 + 0.3 * noise_p(px * 0.5, y * 0.4, 0));
                     if dx <= ragged || dx < 0.9 {
                         let k = r * W + x;
                         giant[k] = 1;
@@ -219,7 +223,7 @@ impl MistyForest {
                     if giant[k] == 0 {
                         continue;
                     }
-                    let tx = if (x as f32) < SUN_X { 1 } else { -1 };
+                    let tx = if (x as f32 + 0.5) * INV_S < SUN_X { 1 } else { -1 };
                     edge[k] = if open(x as i32 + tx, r as i32) || open(x as i32, r as i32 - 1) {
                         1.0
                     } else if open(x as i32 + 2 * tx, r as i32) {
@@ -245,11 +249,12 @@ impl MistyForest {
         let mut dist = vec![0.0f32; N];
 
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
+                let px = (x as f32 + 0.5) * INV_S;
                 let l = layer[k];
-                let dx = x as f32 + 0.5 - SUN_X;
+                let dx = px - SUN_X;
                 let dy = y - SUN_Y;
                 let ang = dy.atan2(dx);
                 abin[k] = (ang / std::f32::consts::TAU * RA as f32).rem_euclid(RA as f32);
@@ -263,11 +268,11 @@ impl MistyForest {
                 if l == SKY {
                     let v = clamp01(y / 52.0);
                     let p = v.powf(1.6);
-                    let veil = 0.95 + 0.1 * fbm_p(x as f32 * 0.04, y * 0.08, 3, 0.0);
+                    let veil = 0.95 + 0.1 * fbm_p(px * 0.04, y * 0.08, 3, 0.0);
                     cr = mix(0.065, 0.36, p) * veil;
                     cg = mix(0.14, 0.58, p) * veil;
                     cb = mix(0.17, 0.62, p) * veil;
-                    let band = 0.75 * smooth(28.0, 50.0, y) * (0.55 + 0.75 * fbm_p(x as f32 * 0.025, y * 0.16, 3, 0.0));
+                    let band = 0.75 * smooth(28.0, 50.0, y) * (0.55 + 0.75 * fbm_p(px * 0.025, y * 0.16, 3, 0.0));
                     cr = mix(cr, fog_r(0.0), band);
                     cg = mix(cg, fog_g(0.0), band);
                     cb = mix(cb, fog_b(0.0), band);
@@ -297,10 +302,10 @@ impl MistyForest {
                     let drift = LAYERS[lu][8];
                     let beam = LAYERS[lu][9];
                     let pool = smooth(2.5, 8.0 + lu as f32 * 1.5, below[k]) * smooth(20.0, 11.0, below[k]);
-                    let sheet = (-((y - (ground[k] + 5.0)) / 3.0).powi(2)).exp() * (0.75 + 0.5 * fbm_p(x as f32 * 0.035, lu as f32 * 7.3, 3, 0.0));
+                    let sheet = (-((y - (ground[k] + 5.0)) / 3.0).powi(2)).exp() * (0.75 + 0.5 * fbm_p(px * 0.035, lu as f32 * 7.3, 3, 0.0));
                     let mist = clamp01((pool * 0.5).max(sheet) * m);
                     let h = clamp01(haze + (1.0 - haze) * mist);
-                    let veil = 0.9 + 0.2 * fbm_p(x as f32 * 0.06, y * 0.12, 3, 0.0);
+                    let veil = 0.9 + 0.2 * fbm_p(px * 0.06, y * 0.12, 3, 0.0);
                     cr = mix(0.02, fog_r(s) * veil, h);
                     cg = mix(0.075, fog_g(s) * veil, h);
                     cb = mix(0.07, fog_b(s) * veil, h);
@@ -329,16 +334,16 @@ impl MistyForest {
                     ray = 0.12;
                     lift[k] = 0.0;
                 } else if l == FLOOR {
-                    let clump = smooth(0.42, 0.72, fbm_p(x as f32 * 0.09, y * 0.4, 3, 0.0));
+                    let clump = smooth(0.42, 0.72, fbm_p(px * 0.09, y * 0.4, 3, 0.0));
                     let speck = if hash(x as i32 * 7, r as i32 * 11) > 0.55 { 1.0 } else { 0.35 };
-                    let m = (0.06 + 0.3 * clump) * speck * smooth(H as f32 + 2.0, H as f32 - 8.0, y);
+                    let m = (0.06 + 0.3 * clump) * speck * smooth(102.0, 92.0, y);
                     cr = 0.02 + m * 0.6;
                     cg = 0.03 + m * 0.62;
                     cb = 0.02 + m * 0.3;
                     fog_amt[k] = 0.06;
                     fog_speed[k] = 3.4;
                     ray = 0.0;
-                    floor_lit[k] = smooth(0.32, 0.56, fbm_p(x as f32 * 0.06 + 3.0, y * 0.24, 3, 0.0)) * smooth(H as f32 + 3.0, H as f32 - 6.0, y);
+                    floor_lit[k] = smooth(0.32, 0.56, fbm_p(px * 0.06 + 3.0, y * 0.24, 3, 0.0)) * smooth(103.0, 94.0, y);
                     lift[k] = 0.0;
                 } else {
                     let g = tex[k] * 0.15;
@@ -365,15 +370,18 @@ impl MistyForest {
 
         let mut fog = vec![0.0f32; FW * H];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for u in 0..FW {
-                fog[r * FW + u] = smooth(0.42, 0.75, fbm_p(u as f32 * 0.022, r as f32 * 0.09, 4, FW as f32 * 0.022));
+                fog[r * FW + u] = smooth(0.42, 0.75, fbm_p((u as f32 + 0.5) * INV_S * 0.022, y * 0.09, 4, FW as f32 * INV_S * 0.022));
             }
         }
-        let mut cloud = vec![0.0f32; FW * CH];
-        for r in 0..CH {
+        let mut cloud = vec![0.0f32; FW * CH_R];
+        for r in 0..CH_R {
+            let y = (r as f32 + 0.5) * INV_S;
             for u in 0..FW {
-                let q = fbm_p(u as f32 * 0.01, r as f32 * 0.05, 2, FW as f32 * 0.01);
-                cloud[r * FW + u] = smooth(0.44, 0.68, fbm_p(u as f32 * 0.016 + q * 1.5, r as f32 * 0.17, 4, FW as f32 * 0.016));
+                let uf = (u as f32 + 0.5) * INV_S;
+                let q = fbm_p(uf * 0.01, y * 0.05, 2, FW as f32 * INV_S * 0.01);
+                cloud[r * FW + u] = smooth(0.44, 0.68, fbm_p(uf * 0.016 + q * 1.5, y * 0.17, 4, FW as f32 * INV_S * 0.016));
             }
         }
 
@@ -391,7 +399,7 @@ impl MistyForest {
 
         let mut motes = Vec::with_capacity(110);
         for i in 0..110 {
-            motes.push((hash(i, 1) * W as f32, 50.0 + hash(i, 2) * 44.0, 0.3 + hash(i, 3) * 0.8, hash(i, 4) * 6.28, hash(i, 5)));
+            motes.push((hash(i, 1) * 200.0, 50.0 + hash(i, 2) * 44.0, 0.3 + hash(i, 3) * 0.8, hash(i, 4) * 6.28, hash(i, 5)));
         }
 
         Self {
@@ -420,8 +428,8 @@ impl MistyForest {
     pub fn render(&mut self, t: f32, cells: &mut [u8]) {
         self.mote.fill(0.0);
         for &(mx, my, sp, ph, sz) in &self.motes {
-            let x = (mx + t * sp + 2.5 * (t * 0.4 + ph).sin()).rem_euclid(W as f32).floor() as usize;
-            let y = (my + 2.0 * (t * 0.3 + ph * 1.7).sin() - (t * sp * 0.2).rem_euclid(6.0)).floor() as i32;
+            let x = ((mx + t * sp + 2.5 * (t * 0.4 + ph).sin()).rem_euclid(200.0) * SCALE).floor() as usize % W;
+            let y = ((my + 2.0 * (t * 0.3 + ph * 1.7).sin() - (t * sp * 0.2).rem_euclid(6.0)) * SCALE).floor() as i32;
             if y < 0 || y >= H as i32 {
                 continue;
             }
@@ -442,7 +450,7 @@ impl MistyForest {
 
                 let fa = self.fog_amt[k];
                 if fa > 0.01 {
-                    let u = x as f32 + t * self.fog_speed[k];
+                    let u = x as f32 + t * self.fog_speed[k] * SCALE;
                     let ui = u.floor() as usize;
                     let uf = u - ui as f32;
                     let f0 = self.fog[r * FW + (ui % FW)];
@@ -454,8 +462,8 @@ impl MistyForest {
                 }
 
                 let ca = self.cloud_amt[k];
-                if ca > 0.01 && r < CH {
-                    let u = x as f32 + t * 0.6;
+                if ca > 0.01 && r < CH_R {
+                    let u = x as f32 + t * 0.6 * SCALE;
                     let ui = u.floor() as usize;
                     let uf = u - ui as f32;
                     let c0 = self.cloud[r * FW + (ui % FW)];

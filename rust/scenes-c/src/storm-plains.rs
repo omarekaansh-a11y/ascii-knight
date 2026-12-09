@@ -1,12 +1,14 @@
 use crate::common::{
-    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm, fbm_wrap, hash, mix, noise, smooth, PaletteLut, BAYER, COVER, H, INV_S, N,
+    SCALE, W,
 };
 
-const HZ: usize = 64;
+const LOG_W: f32 = 200.0;
+const LOG_H: f32 = 100.0;
+const HZ: usize = 96;
 const HZ_F: f32 = 64.0;
 const SUN_X: f32 = 30.0;
 const SUN_Y: f32 = 70.0;
-const BASE: usize = 45;
 const BASE_F: f32 = 45.0;
 
 const SKY: u8 = 0;
@@ -207,14 +209,14 @@ impl StormPlains {
         }
 
         let sx = W + 4;
-        let sy = BASE + 8;
+        let sy = ((BASE_F + 8.0) * SCALE).ceil() as usize;
         let mut sh = vec![0.0f32; sx * sy];
         let mut anv = vec![0.0f32; sx * sy];
         let mut lip = vec![0.0f32; sx * sy];
         for r in 0..sy {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for i in 0..sx {
-                let x = i as f32 - 2.0 + 0.5;
+                let x = (i as f32 - 2.0 + 0.5) * INV_S;
                 let mut tower = 0.0f32;
                 let cut = smooth(BASE_F + 1.0, BASE_F - 1.5, y + 1.2 * (noise(x * 0.15, 3.3) - 0.5));
                 for &(px, py, pr, pz, flat) in &puffs {
@@ -270,18 +272,16 @@ impl StormPlains {
         let lx = -0.72f32;
         let ly = -0.3f32;
         let lz = 0.62f32;
-        let hx0 = 40;
-        let hx1 = 54;
         let hw0 = 58.0f32;
         let hb = ground_y(47.0);
         let pump_x = 66.0f32;
         let pump_y = hb - 15.0;
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let xf = x as f32;
+                let xf = (x as f32 + 0.5) * INV_S;
                 if y < ground_y(xf) {
                     let v = y / HZ_F;
                     let g = glow_sun(xf, y);
@@ -311,8 +311,8 @@ impl StormPlains {
                         if c > 0.0 {
                             let up = if r > 0 { sh[j - sx] } else { 0.0 };
                             let dn = sh[j + sx];
-                            let gx = (sh[j + 1] - sh[j - 1]) / 2.0;
-                            let gy = (dn - up) / 2.0;
+                            let gx = (sh[j + 1] - sh[j - 1]) / (2.0 * INV_S);
+                            let gy = (dn - up) / (2.0 * INV_S);
                             let nl = (gx * gx + gy * gy + 1.0).sqrt();
                             let nx = -gx / nl;
                             let ny = -gy / nl;
@@ -399,54 +399,56 @@ impl StormPlains {
                     mat[k] = BELT;
                 }
 
-                let tx = (xf + 0.5 - 31.0) / 8.5;
+                let tx = (xf - 31.0) / 8.5;
                 let ty = (y - (hb - 10.0)) / 7.0;
                 let crown = tx * tx + ty * ty < 1.0 + 0.35 * (fbm(xf * 0.4, y * 0.4, 2) - 0.5);
-                if crown || ((xf + 0.5 - 31.5).abs() < 1.0 && y > hb - 6.0 && y < hb + 1.0) {
+                if crown || ((xf - 31.5).abs() < 1.0 && y > hb - 6.0 && y < hb + 1.0) {
                     mat[k] = TREE;
                 }
 
-                if x >= hx0 && x <= hx1 && y >= hw0 && y < hb + 1.0 {
+                if xf >= 40.0 && xf <= 55.0 && y >= hw0 && y < hb + 1.0 {
                     mat[k] = HOUSE;
                 }
-                if y >= hw0 - 7.0 && y < hw0 && (xf + 0.5 - 47.5).abs() <= 8.6 - (hw0 - y) * 1.15 {
+                if y >= hw0 - 7.0 && y < hw0 && (xf - 47.5).abs() <= 8.6 - (hw0 - y) * 1.15 {
                     mat[k] = ROOF;
                 }
-                if x >= 50 && x <= 51 && y >= hw0 - 8.0 && y < hw0 - 3.0 {
+                if xf >= 50.0 && xf <= 52.0 && y >= hw0 - 8.0 && y < hw0 - 3.0 {
                     mat[k] = ROOF;
                 }
-                if x >= 36 && x < hx0 && y >= hb - 4.0 && y < hb - 3.0 {
+                if xf >= 36.0 && xf < 40.0 && y >= hb - 4.0 && y < hb - 3.0 {
                     mat[k] = ROOF;
                 }
-                if x == 36 && y >= hb - 3.0 && y < hb {
+                if xf >= 36.0 && xf < 37.0 && y >= hb - 3.0 && y < hb {
                     mat[k] = HOUSE;
                 }
-                if x >= 49 && x <= 51 && y >= hw0 + 2.0 && y < hw0 + 5.0 {
+                if xf >= 49.0 && xf <= 52.0 && y >= hw0 + 2.0 && y < hw0 + 5.0 {
                     mat[k] = PANE;
                 }
-                if x >= 43 && x <= 44 && y >= hw0 + 2.0 && y < hw0 + 4.0 {
+                if xf >= 43.0 && xf <= 45.0 && y >= hw0 + 2.0 && y < hw0 + 4.0 {
                     mat[k] = PANE;
                 }
 
                 let py = y - pump_y;
                 if py > 2.0 && y < hb + 0.5 {
                     let half = 0.4 + py * 0.11;
-                    let dx = xf + 0.5 - pump_x;
-                    if (dx.abs() - half).abs() < 0.55 || (dx.abs() < half && (py as i32) % 4 == 0) {
+                    let dx = xf - pump_x;
+                    if (dx.abs() - half).abs() < 0.55 || (dx.abs() < half && (py.floor() as i32) % 4 == 0) {
                         mat[k] = PUMP;
                     }
                 }
             }
         }
 
-        for r in (HZ + 3)..H {
-            let p = (r as f32 + 0.5 - HZ_F) / (H - HZ) as f32;
+        for r in (HZ + 4)..H {
+            let y = (r as f32 + 0.5) * INV_S;
+            let p = (y - HZ_F) / (LOG_H - HZ_F);
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 if mat[k] != FIELD {
                     continue;
                 }
-                if (x as f32 + 0.5 - road_c(p)).abs() < road_w(p) + 0.6 * (noise(x as f32 * 0.3, r as f32 * 0.3) - 0.5) {
+                if (px - road_c(p)).abs() < road_w(p) + 0.6 * (noise(px * 0.3, y * 0.3) - 0.5) {
                     mat[k] = ROAD;
                 }
             }
@@ -456,52 +458,59 @@ impl StormPlains {
         let mut wheat = vec![0.0f32; H * TW];
         let mut persp = vec![0.0f32; N];
         for r in HZ..H {
-            let p = (r as f32 + 0.5 - HZ_F) / (H - HZ) as f32;
+            let y = (r as f32 + 0.5) * INV_S;
+            let p = (y - HZ_F) / (LOG_H - HZ_F);
             for u in 0..TW {
-                wheat[r * TW + u] = fbm_wrap(u as f32 * 0.55, r as f32 * (0.5 - 0.42 * p), 3, (TW as f32 * 0.55) as i32, 0);
+                wheat[r * TW + u] = fbm_wrap(u as f32 * 0.55, y * (0.5 - 0.42 * p), 3, (TW as f32 * 0.55) as i32, 0);
             }
             for x in 0..W {
-                persp[r * W + x] = ((x as f32 + 0.5 - vx) * 24.0) / (r as f32 + 2.0 - HZ_F) + 256.0;
+                let px = (x as f32 + 0.5) * INV_S;
+                persp[r * W + x] = ((px - vx) * 24.0) / (y + 1.5 - HZ_F) + 256.0;
             }
         }
 
         let mut field_light = vec![0.0f32; N];
         for r in HZ..H {
-            let y = r as f32 + 0.5;
-            let p = (y - HZ_F) / (H - HZ) as f32;
+            let y = (r as f32 + 0.5) * INV_S;
+            let p = (y - HZ_F) / (LOG_H - HZ_F);
             for x in 0..W {
-                let sd = (x as f32 - SUN_X) / 100.0;
+                let px = (x as f32 + 0.5) * INV_S;
+                let sd = (px - SUN_X) / 100.0;
                 let sun_w = (-sd * sd).exp();
-                let east = smooth(80.0, 130.0, x as f32 + 10.0 * p);
-                let fore = 1.0 - 0.6 * smooth(H as f32 - 22.0, H as f32 - 2.0, y);
+                let east = smooth(80.0, 130.0, px + 10.0 * p);
+                let fore = 1.0 - 0.6 * smooth(LOG_H - 22.0, LOG_H - 2.0, y);
                 field_light[r * W + x] = (0.72 + 0.45 * sun_w) * (1.0 - 0.35 * east) * fore;
             }
         }
 
         let mut gust = vec![0.0f32; GW * (H - HZ)];
         for r in HZ..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for u in 0..GW {
-                gust[(r - HZ) * GW + u] = smooth(0.4, 0.7, fbm_wrap(u as f32 * 0.025, r as f32 * 0.16, 3, (GW as f32 * 0.025) as i32, 0));
+                gust[(r - HZ) * GW + u] = smooth(0.4, 0.7, fbm_wrap(u as f32 * 0.025, y * 0.16, 3, (GW as f32 * 0.025) as i32, 0));
             }
         }
 
         let mut streak = vec![0.0f32; CW * HZ];
         for r in 0..HZ {
+            let y = (r as f32 + 0.5) * INV_S;
             for u in 0..CW {
-                let n = fbm_wrap(u as f32 * 0.02, r as f32 * 0.2, 4, (CW as f32 * 0.02) as i32, 0);
-                streak[r * CW + u] = smooth(0.64, 0.8, n) * smooth(40.0, 46.0, r as f32) * smooth(HZ_F - 3.0, 52.0, r as f32);
+                let n = fbm_wrap(u as f32 * 0.02, y * 0.2, 4, (CW as f32 * 0.02) as i32, 0);
+                streak[r * CW + u] = smooth(0.64, 0.8, n) * smooth(40.0, 46.0, y) * smooth(HZ_F - 3.0, 52.0, y);
             }
         }
 
         let mut stars = Vec::new();
-        for r in 0..28 {
-            for x in 0..100 {
+        for r in 0..42 {
+            let y = (r as f32 + 0.5) * INV_S;
+            for x in 0..150 {
+                let px = (x as f32 + 0.5) * INV_S;
                 if hash(x, r * 5 + 3) > 0.986 && cloud[r as usize * W + x as usize] < 0.05 {
                     stars.push((
                         r as usize * W + x as usize,
                         hash(x, r) * 6.28,
                         1.0 + hash(r, x) * 2.5,
-                        0.85 * (1.0 - r as f32 / 28.0) * (1.0 - x as f32 / 130.0),
+                        0.85 * (1.0 - y / 28.0) * (1.0 - px / 130.0),
                     ));
                 }
             }
@@ -509,7 +518,7 @@ impl StormPlains {
 
         let mut ears = Vec::new();
         let mut ex = 2.0f32;
-        while ex < W as f32 {
+        while ex < LOG_W {
             let xi = ex as i32;
             ears.push((
                 ex,
@@ -530,10 +539,11 @@ impl StormPlains {
         let mut rain_top = vec![0.0f32; W];
         let mut rain_on = vec![0.0f32; W];
         for x in 0..W {
+            let px = (x as f32 + 0.5) * INV_S;
             col_phase[x] = hash(x as i32, 77) * 40.0;
             col_speed[x] = 22.0 + hash(x as i32, 78) * 14.0;
-            rain_top[x] = shelf_bot(x as f32) - 1.5;
-            rain_on[x] = smooth(106.0, 118.0, x as f32) * smooth(198.0, 186.0, x as f32);
+            rain_top[x] = shelf_bot(px) - 1.5;
+            rain_on[x] = smooth(106.0, 118.0, px) * smooth(198.0, 186.0, px);
         }
 
         let mut bolts = Vec::new();
@@ -563,14 +573,16 @@ impl StormPlains {
             }
             walk(&mut segs, i, 122.0 + hash(i, 40) * 34.0, BASE_F - 4.0, 40.0, (hash(i, 44) - 0.5) * 0.8, 0);
             let mut field = vec![99.0f32; N];
-            for r in 25..(HZ + 4) {
-                for x2 in 80..W {
+            for r in 37..(HZ + 6) {
+                let y = (r as f32 + 0.5) * INV_S;
+                for x2 in 120..W {
+                    let px = (x2 as f32 + 0.5) * INV_S;
                     let mut m = 99.0f32;
                     for &(ax, ay, bx, by, dep) in &segs {
-                        if (x2 as f32 - ax).abs() > 14.0 && (x2 as f32 - bx).abs() > 14.0 {
+                        if (px - ax).abs() > 14.0 && (px - bx).abs() > 14.0 {
                             continue;
                         }
-                        let d = seg_dist(x2 as f32 + 0.5, r as f32 + 0.5, ax, ay, bx, by) + dep * 0.5;
+                        let d = seg_dist(px, y, ax, ay, bx, by) + dep * 0.5;
                         if d < m {
                             m = d;
                         }
@@ -717,26 +729,29 @@ impl StormPlains {
             let gu_idx = (H - 1 - HZ) * GW + ((ex as i32 - (g_off * 1.5).floor() as i32).rem_euclid(GW as i32)) as usize;
             let gu = self.gust[gu_idx];
             let lean = 0.7 + 0.7 * (t * 1.7 + ph).sin() + 1.8 * gu;
-            let tall = eh + hl;
+            let eh_p = (eh as f32 * SCALE).round() as i32;
+            let hl_p = (hl as f32 * SCALE).round() as i32;
+            let tall = eh_p + hl_p;
+            let base_r = (LOG_H + foot) * SCALE;
             for i in 0..tall {
-                let y = (H as f32 + foot - i as f32).round() as i32;
+                let y = (base_r - i as f32).round() as i32;
                 if y < 0 || y >= H as i32 {
                     continue;
                 }
                 let q = i as f32 / tall as f32;
-                let x = (ex + lean * q * q).round() as i32;
+                let x = ((ex + lean * q * q) * SCALE).round() as i32;
                 if x < 0 || x + 1 >= W as i32 {
                     continue;
                 }
                 let k = y as usize * W + x as usize;
-                if i < eh {
+                if i < eh_p {
                     if self.ear[k] == 0.0 {
                         self.ear[k] = -1.0;
                         self.touched.push(k);
                     }
                 } else {
-                    let j = i - eh;
-                    let tip = j == hl - 1;
+                    let j = i - eh_p;
+                    let tip = j == hl_p - 1;
                     let v = if tip {
                         0.55
                     } else if j == 0 {
@@ -764,14 +779,14 @@ impl StormPlains {
         }
 
         let hw0 = 58.0f32;
-        let hx0 = 40;
         let pump_x = 66.0f32;
         let pump_y = self.pump_y;
 
         for r in 0..H {
-            let y = r as f32 + 0.5;
-            let p = (y - HZ_F) / (H - HZ) as f32;
+            let y = (r as f32 + 0.5) * INV_S;
+            let p = (y - HZ_F) / (LOG_H - HZ_F);
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 let m = self.mat[k];
                 let mut cr = self.sr[k];
@@ -784,15 +799,15 @@ impl StormPlains {
                 if m == SKY {
                     let c = self.cloud[k];
                     if c < 0.98 && r < HZ {
-                        let sx = x as f32 + drift;
+                        let sx = px + drift;
                         let ix_f = sx.floor();
                         let fx = sx - ix_f;
                         let ix = (ix_f as i32).rem_euclid(CW as i32) as usize;
                         let s0 = self.streak[r * CW + ix];
                         let s1 = self.streak[r * CW + ((ix + 1) % CW)];
-                        let s = (s0 + (s1 - s0) * fx) * (1.0 - c) * smooth(105.0, 55.0, x as f32) * 0.75;
+                        let s = (s0 + (s1 - s0) * fx) * (1.0 - c) * smooth(105.0, 55.0, px) * 0.75;
                         if s > 0.005 {
-                            let sd = (x as f32 - SUN_X) / 80.0;
+                            let sd = (px - SUN_X) / 80.0;
                             let sun = (-sd * sd).exp();
                             cr = mix(cr, 0.5 + 0.5 * sun, s);
                             cg = mix(cg, 0.24 + 0.36 * sun, s);
@@ -807,11 +822,11 @@ impl StormPlains {
                     }
                     let on = self.rain_on[x];
                     if on > 0.0 && y > self.rain_top[x] {
-                        let u = x as f32 + (y - BASE_F) * 0.42 - shaft_off;
+                        let u = px + (y - BASE_F) * 0.42 - shaft_off;
                         let ui = (u.floor() as i32).rem_euclid(RW as i32) as usize;
                         let env = self.shafts[ui] * on * smooth(self.rain_top[x], self.rain_top[x] + 3.0, y) * (1.0 - c * 0.7);
                         if env > 0.01 {
-                            let col = ((x as f32 + (y - BASE_F) * 0.42).floor() as i32).rem_euclid(W as i32) as usize;
+                            let col = (((px + (y - BASE_F) * 0.42) * SCALE).floor() as i32).rem_euclid(W as i32) as usize;
                             let fall = (y * 0.4 - t * self.col_speed[col] * 0.1 + self.col_phase[col] + 1000.0) % 4.0;
                             let lit = if fall < 1.4 { 1.0 } else { 0.0 };
                             rain = env;
@@ -821,11 +836,11 @@ impl StormPlains {
                         }
                     }
                 } else if m == FIELD || m == PLAIN {
-                    let gi = (r - HZ) * GW + ((x as i32 - (g_off * (0.5 + p)).floor() as i32).rem_euclid(GW as i32)) as usize;
+                    let gi = (r - HZ) * GW + ((px.floor() as i32 - (g_off * (0.5 + p)).floor() as i32).rem_euclid(GW as i32)) as usize;
                     let gu = self.gust[gi];
                     let g = self.sr[k] - 0.06;
                     if m == FIELD {
-                        let sway = 0.5 * (t * 2.1 + x as f32 * 0.05 + r as f32 * 0.17).sin() + 2.2 * gu;
+                        let sway = 0.5 * (t * 2.1 + px * 0.05 + y * 0.17).sin() + 2.2 * gu;
                         let u = self.persp[k] + sway;
                         let ui = u.floor() as i32;
                         let uf = u - ui as f32;
@@ -837,7 +852,7 @@ impl StormPlains {
                         cr = 0.04 + 0.7 * l_val + 0.9 * g;
                         cg = 0.03 + 0.48 * l_val + 0.48 * g;
                         cb = 0.035 + 0.18 * l_val + 0.12 * g;
-                        fade = smooth(H as f32 + 10.0, H as f32 - 8.0, y);
+                        fade = smooth(LOG_H + 10.0, LOG_H - 8.0, y);
                     } else {
                         let v = 0.75 + 0.45 * gu;
                         cr *= v;
@@ -846,33 +861,33 @@ impl StormPlains {
                     }
                     floor = 0.05;
                 } else if m == ROAD {
-                    let sd = (x as f32 - SUN_X) / 110.0;
+                    let sd = (px - SUN_X) / 110.0;
                     let sun = 0.5 + 0.5 * (-sd * sd).exp();
-                    let rut = if ((x as f32 + 0.5 - road_c(p)).abs() - road_w(p) * 0.45).abs() < 0.4 + p * 0.8 {
+                    let rut = if ((px - road_c(p)).abs() - road_w(p) * 0.45).abs() < 0.4 + p * 0.8 {
                         0.6
                     } else {
                         1.0
                     };
-                    let l_val = (0.6 + 0.3 * noise(x as f32 * 0.5, r as f32 * 0.5)) * sun * rut * (1.0 - 0.65 * p);
+                    let l_val = (0.6 + 0.3 * noise(px * 0.5, y * 0.5)) * sun * rut * (1.0 - 0.65 * p);
                     cr = 0.08 + 0.42 * l_val;
                     cg = 0.06 + 0.3 * l_val;
                     cb = 0.07 + 0.26 * l_val;
-                    fade = smooth(H as f32 + 10.0, H as f32 - 8.0, y);
+                    fade = smooth(LOG_H + 10.0, LOG_H - 8.0, y);
                     floor = 0.05;
                 } else if m == BELT {
-                    let h = smooth(130.0, 190.0, x as f32);
+                    let h = smooth(130.0, 190.0, px);
                     cr = mix(0.07, 0.1, h);
                     cg = mix(0.05, 0.1, h);
                     cb = mix(0.1, 0.17, h);
                     floor = 0.06;
                 } else if m == TREE {
-                    let rim = noise(x as f32 * 0.6, y * 0.6);
+                    let rim = noise(px * 0.6, y * 0.6);
                     cr = 0.06 + 0.06 * rim;
                     cg = 0.04 + 0.03 * rim;
                     cb = 0.07 + 0.04 * rim;
                     floor = 0.03;
                 } else if m == HOUSE || m == PUMP {
-                    let rim = if m == HOUSE && x == hx0 { 0.18 } else { 0.0 };
+                    let rim = if m == HOUSE && px < 40.8 { 0.18 } else { 0.0 };
                     cr = 0.07 + rim;
                     cg = 0.05 + rim * 0.55;
                     cb = 0.09 + rim * 0.3;
@@ -883,8 +898,8 @@ impl StormPlains {
                     cb = 0.1;
                     floor = 0.03;
                 } else if m == PANE {
-                    let g = 0.88 + 0.12 * (t * 2.3 + x as f32).sin() * (t * 3.7).sin();
-                    let small = if x < 46 { 0.6 } else { 1.0 };
+                    let g = 0.88 + 0.12 * (t * 2.3 + px).sin() * (t * 3.7).sin();
+                    let small = if px < 46.0 { 0.6 } else { 1.0 };
                     cr = g * small;
                     cg = 0.72 * g * small;
                     cb = 0.3 * g * small;
@@ -893,7 +908,7 @@ impl StormPlains {
 
                 let e = self.ear[k];
                 if e > 0.0 {
-                    let sd = (x as f32 - SUN_X) / 120.0;
+                    let sd = (px - SUN_X) / 120.0;
                     let sun_w = (-sd * sd).exp();
                     let l_val = e * (0.5 + 0.5 * sun_w);
                     cr = 0.95 * l_val;
@@ -903,7 +918,7 @@ impl StormPlains {
                     floor = 0.1;
                 }
 
-                let wx = x as f32 + 0.5 - pump_x;
+                let wx = px - pump_x;
                 let wy = y - pump_y;
                 if wx > -4.0 && wx < 7.0 && wy > -4.0 && wy < 4.0 {
                     let wd = wx.hypot(wy);
@@ -921,7 +936,7 @@ impl StormPlains {
                     }
                 }
 
-                let lx = x as f32 + 0.5 - 50.5;
+                let lx = px - 50.5;
                 let ly = y - (hw0 + 3.5);
                 if m != PANE && lx * lx + ly * ly < 200.0 {
                     let lg = (-(lx * lx + ly * ly * 2.0).sqrt() / 3.0).exp() * 0.5;
@@ -932,7 +947,7 @@ impl StormPlains {
 
                 if intensity > 0.01 {
                     if let Some(ref fl) = f {
-                        let dx = x as f32 - fl.cx;
+                        let dx = px - fl.cx;
                         let dy = (y - fl.cy) * 1.3;
                         let dist = dx.hypot(dy);
                         let c = if m == SKY { self.cloud[k] } else { 0.0 };

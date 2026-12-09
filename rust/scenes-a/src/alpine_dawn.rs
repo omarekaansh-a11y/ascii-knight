@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, ridged, smooth, PaletteLut, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, ridged, smooth, PaletteLut, H, INV_S, N, SCALE, W,
 };
 
 const PALETTE: [[u8; 3]; 46] = [
@@ -22,17 +22,17 @@ const K: f32 = 0.62;
 const HZ: f32 = 56.5;
 const CAM: f32 = 1.5;
 const SHORE_Z: f32 = 46.0;
-const SHORE: usize = 62;
+const SHORE: usize = 93;
 const SUN_X: f32 = 151.0;
 const SUN_Y: f32 = 50.0;
 
 const SR: usize = SHORE;
 const LR: usize = H - SHORE;
 const MW: usize = 480;
-const M0: usize = 36;
-const MR: usize = SHORE + 2 - M0;
+const M0: usize = 54;
+const MR: usize = SHORE + 3 - M0;
 const CW: usize = 640;
-const CR: usize = 34;
+const CR: usize = 51;
 
 struct Peak {
     px: f32,
@@ -43,7 +43,7 @@ struct Peak {
     s: f32,
 }
 
-#[inline]
+#[inline(always)]
 fn terrain(x: f32, z: f32, peaks: &[Peak; 7]) -> f32 {
     let mut h = 0.0f32;
     for p in peaks {
@@ -158,9 +158,11 @@ impl AlpineDawn {
         let mut up = vec![0.0f32; SR * W];
 
         for r in 0..SR {
-            let v = ((HZ - (r as f32 + 0.5)) / 100.0) * K;
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = ((HZ - y) / 100.0) * K;
             for x in 0..W {
-                let u = ((x as f32 + 0.5 - 100.0) / 100.0) * K;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let u = ((lx - 100.0) / 100.0) * K;
                 let z = march(u, v, CAM, &peaks);
                 let k = r * W + x;
                 if z == 0.0 {
@@ -215,33 +217,37 @@ impl AlpineDawn {
 
         let mut tree_top = [0.0f32; W];
         for x in 0..W {
-            tree_top[x] = (SHORE as f32) - 0.6 - 1.2 * fbm_p(x as f32 * 0.06, 2.3, 2, 0.0);
+            let lx = (x as f32 + 0.5) * INV_S;
+            tree_top[x] = 62.0 - 0.6 - 1.2 * fbm_p(lx * 0.06, 2.3, 2, 0.0);
         }
         let mut tx = -2.0f32;
-        while tx < (W + 2) as f32 {
-            let tip = (SHORE as f32) - 2.6 - hash((tx * 3.0) as i32, 8) * 4.0 - 1.5 * smooth(60.0, 0.0, tx);
+        while tx < 202.0 {
+            let tip = 62.0 - 2.6 - hash((tx * 3.0) as i32, 8) * 4.0 - 1.5 * smooth(60.0, 0.0, tx);
             let slope = 1.1 + hash((tx * 5.0) as i32, 9) * 0.5;
-            let x0 = ((tx - 6.0).floor() as isize).max(0) as usize;
-            let x1 = ((tx + 6.0).ceil() as isize).min(W as isize) as usize;
+            let x0 = (((tx - 6.0) * SCALE).floor() as isize).max(0) as usize;
+            let x1 = (((tx + 6.0) * SCALE).ceil() as isize).min(W as isize) as usize;
             for x in x0..x1 {
-                tree_top[x] = tree_top[x].min(tip + (x as f32 + 0.5 - tx).abs() * slope);
+                let lx = (x as f32 + 0.5) * INV_S;
+                tree_top[x] = tree_top[x].min(tip + (lx - tx).abs() * slope);
             }
             tx += 1.6 + hash((tx * 9.0) as i32, 7) * 2.2;
         }
 
         let mut src = vec![0.0f32; LR * W];
         for r in SHORE..H {
-            let v = ((HZ - (r as f32 + 0.5)) / 100.0) * K;
+            let y = (r as f32 + 0.5) * INV_S;
+            let v = ((HZ - y) / 100.0) * K;
             for x in 0..W {
-                let u = ((x as f32 + 0.5 - 100.0) / 100.0) * K;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let u = ((lx - 100.0) / 100.0) * K;
                 let z = march(u, -v, -CAM, &peaks);
                 let vs = -v - if z != 0.0 { (2.0 * CAM) / z } else { 0.0 };
                 let mut row = HZ - (vs * 100.0) / K - 0.5;
-                let mirror = (2 * SHORE - 1 - r) as f32;
+                let mirror = 124.0 - y - 0.5;
                 if mirror >= tree_top[x] {
                     row = mirror;
                 }
-                src[(r - SHORE) * W + x] = row;
+                src[(r - SHORE) * W + x] = row * SCALE;
             }
         }
 
@@ -257,12 +263,12 @@ impl AlpineDawn {
             (204.0, 26.0, 1.0),
         ];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
-                let y = r as f32 + 0.5;
-                let xf = x as f32;
-                let bank_l = 88.0 + 14.0 * smooth(0.0, 52.0, xf) + 2.0 * fbm_p(xf * 0.2, 1.0, 2, 0.0);
-                let bank_r = 90.0 + 12.0 * smooth(W as f32, (W - 40) as f32, xf) + 2.0 * fbm_p(xf * 0.2, 4.0, 2, 0.0);
+                let lx = (x as f32 + 0.5) * INV_S;
+                let bank_l = 88.0 + 14.0 * smooth(0.0, 52.0, lx) + 2.0 * fbm_p(lx * 0.2, 1.0, 2, 0.0);
+                let bank_r = 90.0 + 12.0 * smooth(200.0, 160.0, lx) + 2.0 * fbm_p(lx * 0.2, 4.0, 2, 0.0);
                 if y > bank_l || y > bank_r {
                     fg[k] = 1;
                     fg_shade[k] = 0.15 * hash(x as i32, r as i32);
@@ -277,7 +283,7 @@ impl AlpineDawn {
                     let hw = (0.4 + d * 0.2)
                         * (0.5 + 0.5 * f)
                         * (1.0 + 0.6 * (hash(r as i32, (px.floor() as i32) * 7) - 0.5) * smooth(0.0, 8.0, d));
-                    let dx = xf + 0.5 - px;
+                    let dx = lx - px;
                     if dx.abs() <= hw {
                         fg[k] = 2;
                         let edge = hw - dx.abs() < 1.0;
@@ -299,8 +305,8 @@ impl AlpineDawn {
 
         let mut mist = vec![0.0f32; MW * MR];
         for r in 0..MR {
+            let y = (r + M0) as f32 * INV_S;
             for x in 0..MW {
-                let y = (r + M0) as f32;
                 let xf = x as f32;
                 let q = fbm_p(xf * 0.0125, y * 0.1, 2, MW as f32 * 0.0125);
                 mist[r * MW + x] = fbm_p(xf * 0.025 + q * 1.4, y * 0.22 + q, 4, MW as f32 * 0.025);
@@ -309,8 +315,8 @@ impl AlpineDawn {
 
         let mut cloud = vec![0.0f32; CW * CR];
         for r in 0..CR {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..CW {
-                let y = r as f32 + 0.5;
                 let xf = x as f32;
                 let q = fbm_p(xf * 0.0125, y * 0.12, 2, 8.0);
                 let c = fbm_p(xf * 0.025 + q * 2.0, y * 0.2 + q * 0.8, 4, 16.0);
@@ -322,7 +328,12 @@ impl AlpineDawn {
 
         let mut hz = vec![0.0f32; N];
         for k in 0..N {
-            hz[k] = fbm_p((k % W) as f32 * 0.03, (k / W) as f32 * 0.06, 3, 0.0);
+            hz[k] = fbm_p(
+                ((k % W) as f32 + 0.5) * INV_S * 0.03,
+                ((k / W) as f32 + 0.5) * INV_S * 0.06,
+                3,
+                0.0,
+            );
         }
 
         let mut sky_r = vec![0.0f32; SR * W];
@@ -330,11 +341,12 @@ impl AlpineDawn {
         let mut sky_b = vec![0.0f32; SR * W];
         let mut glow_a = vec![0.0f32; SR * W];
         for r in 0..SR {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
-                let y = r as f32 + 0.5;
+                let lx = (x as f32 + 0.5) * INV_S;
                 let v = clamp01(y / 52.0);
-                let east = smooth(20.0, 190.0, x as f32);
-                let dx = x as f32 + 0.5 - SUN_X;
+                let east = smooth(20.0, 190.0, lx);
+                let dx = lx - SUN_X;
                 let dy = (y - SUN_Y) * 2.2;
                 let ds = (dx * dx + dy * dy).sqrt();
                 let low = v.powf(1.9);
@@ -385,7 +397,8 @@ impl AlpineDawn {
         let drift = t * 1.1;
         let pulse = 1.0 + 0.06 * ((t / 8.0) * core::f32::consts::TAU).sin();
         for x in 0..W {
-            self.wisp[x] = noise_p((x as f32 + drift * 0.6) * 0.06, 3.7, 0);
+            let lx = (x as f32 + 0.5) * INV_S;
+            self.wisp[x] = noise_p((lx + drift * 0.6) * 0.06, 3.7, 0);
         }
 
         let lr = 1.0f32;
@@ -393,9 +406,10 @@ impl AlpineDawn {
         let lb = mix(0.55, 0.4, warm);
 
         for r in 0..SR {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
+                let lx = (x as f32 + 0.5) * INV_S;
                 let gl = self.glow_a[k] * pulse;
                 let gg = 0.62 + 0.28 * smooth(0.15, 0.7, gl);
                 let mut cr = self.sky_r[k] + gl;
@@ -438,20 +452,20 @@ impl AlpineDawn {
                 } else {
                     if y < 34.0 && hash(x as i32, (r * 3 + 11) as i32) > 0.985 {
                         let tw = 0.6 + 0.4 * (t * (1.5 + hash(x as i32, r as i32) * 3.0) + hash(r as i32, x as i32) * 6.28).sin();
-                        let s = tw * smooth(150.0, 40.0, x as f32) * smooth(34.0, 6.0, y) * 0.75;
+                        let s = tw * smooth(150.0, 40.0, lx) * smooth(34.0, 6.0, y) * 0.75;
                         cr = cr.max(s * 0.9);
                         cg = cg.max(s * 0.92);
                         cb = cb.max(s);
                     }
                     if r < CR {
-                        let sx = x as f32 + t * 0.8;
+                        let sx = lx + t * 0.8;
                         let ix = (sx.floor() as isize).rem_euclid(CW as isize) as usize;
                         let fx = sx - sx.floor();
                         let c0 = self.cloud[r * CW + ix];
                         let c1 = self.cloud[r * CW + (ix + 1) % CW];
-                        let c = (c0 + (c1 - c0) * fx) * (0.35 + 0.65 * smooth(40.0, 150.0, x as f32));
+                        let c = (c0 + (c1 - c0) * fx) * (0.35 + 0.65 * smooth(40.0, 150.0, lx));
                         if c > 0.01 {
-                            let dx = x as f32 + 0.5 - SUN_X;
+                            let dx = lx - SUN_X;
                             let dy = (y - SUN_Y) * 1.6;
                             let g = (-(dx * dx + dy * dy).sqrt() / 55.0).exp();
                             let b = clamp01(0.25 + 0.9 * g);
@@ -463,7 +477,7 @@ impl AlpineDawn {
                             cb = mix(cb, kb, c * 0.75);
                         }
                     }
-                    let dx = x as f32 + 0.5 - SUN_X;
+                    let dx = lx - SUN_X;
                     let dy = y - SUN_Y;
                     let ds = (dx * dx + dy * dy).sqrt();
                     if ds < 4.5 {
@@ -473,16 +487,16 @@ impl AlpineDawn {
                         cb = mix(cb, 0.86, a);
                     }
                 }
-                let e = smooth(20.0, 170.0, x as f32) * (0.6 + 0.4 * warm);
-                let near = (-(x as f32 + 0.5 - SUN_X).abs() / 22.0).exp() * 0.3;
+                let e = smooth(20.0, 170.0, lx) * (0.6 + 0.4 * warm);
+                let near = (-(lx - SUN_X).abs() / 22.0).exp() * 0.3;
                 let mr = mix(0.48, 0.9, e) + near;
                 let mg = mix(0.46, 0.7, e) + near * 0.75;
                 let mb = mix(0.7, 0.7, e) + near * 0.5;
                 if r >= M0 {
-                    let mx = ((x as f32 + drift).floor() as isize).rem_euclid(MW as isize) as usize;
+                    let mx = ((lx + drift).floor() as isize).rem_euclid(MW as isize) as usize;
                     let m = self.mist[(r - M0) * MW + mx];
                     let edge = 5.0 * (m - 0.5) + 4.0 * (self.wisp[x] - 0.5);
-                    let band = smooth(M0 as f32 + 14.0, SHORE as f32 - 3.0, y + edge);
+                    let band = smooth(50.0, 59.0, y + edge);
                     let a = (0.3 + 0.7 * smooth(0.32, 0.64, m)) * band * 0.6;
                     cr = mix(cr, mr, a);
                     cg = mix(cg, mg, a);
@@ -498,9 +512,9 @@ impl AlpineDawn {
                     cb = 0.1 + 0.05 * s;
                     fl = 0.0;
                     if r >= M0 {
-                        let mx = ((x as f32 * 0.7 + drift * 1.9 + 211.0).floor() as isize).rem_euclid(MW as isize) as usize;
+                        let mx = ((lx * 0.7 + drift * 1.9 + 211.0).floor() as isize).rem_euclid(MW as isize) as usize;
                         let m = self.mist[(r - M0) * MW + mx];
-                        let a = smooth(0.45, 0.72, m) * smooth(self.tree_top[x] + 1.0, SHORE as f32, y) * 0.6;
+                        let a = smooth(0.45, 0.72, m) * smooth(self.tree_top[x] + 1.0, 62.0, y) * 0.6;
                         cr = mix(cr, mr, a);
                         cg = mix(cg, mg, a);
                         cb = mix(cb, mb, a);
@@ -518,20 +532,20 @@ impl AlpineDawn {
         }
 
         for r in SHORE..H {
-            let y = r as f32 + 0.5;
-            let d = (y - SHORE as f32) / LR as f32;
+            let y = (r as f32 + 0.5) * INV_S;
+            let d = (y - 62.0) / 38.0;
             for x in 0..W {
                 let k = r * W + x;
-                let xf = x as f32;
-                let w1 = noise_p(xf * 0.045 + t * 0.06, y * 0.5 - t * 0.35, 0);
-                let w2 = noise_p(xf * 0.12 - t * 0.1, y * 1.1 - t * 0.7, 0);
+                let lx = (x as f32 + 0.5) * INV_S;
+                let w1 = noise_p(lx * 0.045 + t * 0.06, y * 0.5 - t * 0.35, 0);
+                let w2 = noise_p(lx * 0.12 - t * 0.1, y * 1.1 - t * 0.7, 0);
                 let sway = (w1 - 0.5) * (0.4 + 1.4 * d) + (w2 - 0.5) * 0.5;
-                let sx = ((xf + sway).round() as isize).clamp(0, (W - 1) as isize) as usize;
-                let sr_idx = ((self.src[(r - SHORE) * W + x] + (w2 - 0.5) * 0.6 * d).round() as isize)
+                let sx = ((x as f32 + sway * SCALE).round() as isize).clamp(0, (W - 1) as isize) as usize;
+                let sr_idx = ((self.src[(r - SHORE) * W + x] + (w2 - 0.5) * 0.6 * d * SCALE).round() as isize)
                     .clamp(0, (SR - 1) as isize) as usize;
                 let sk = sr_idx * W + sx;
                 let refl = 0.68 - 0.32 * d;
-                let w3 = noise_p(xf * 0.03 + t * 0.04, y * 1.9 - t * 0.45, 0);
+                let w3 = noise_p(lx * 0.03 + t * 0.04, y * 1.9 - t * 0.45, 0);
                 let lift = 1.0 + (w3 - 0.5) * (0.4 + 0.5 * d);
                 let ar = self.ar[sk];
                 let ag = self.ag[sk];
@@ -541,8 +555,8 @@ impl AlpineDawn {
                 let mut cr = 0.02 + deep + mix(grey, ar, 0.75) * refl * lift;
                 let mut cg = 0.035 + deep + mix(grey, ag, 0.75) * refl * lift;
                 let mut cb = 0.07 + deep * 1.6 + mix(grey, ab, 0.75) * refl * lift;
-                let road_w = 1.5 + (y - SHORE as f32) * 0.45;
-                let road_q = (xf + 0.5 - SUN_X) / road_w;
+                let road_w = 1.5 + (y - 62.0) * 0.45;
+                let road_q = (lx - SUN_X) / road_w;
                 let road = (-road_q * road_q).exp();
                 let glint = smooth(0.55, 0.85, w2) * road * (0.5 + 0.5 * warm);
                 cr += glint;
@@ -552,7 +566,7 @@ impl AlpineDawn {
                 self.fg_buf[k] = cg;
                 self.fb[k] = cb;
                 self.floor[k] = 0.26;
-                self.fade[k] = smooth((H + 2) as f32, (H - 22) as f32, y);
+                self.fade[k] = smooth(102.0, 78.0, y);
                 if r == SHORE {
                     self.fr[k] = 0.06;
                     self.fg_buf[k] = 0.12;

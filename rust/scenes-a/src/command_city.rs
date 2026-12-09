@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, noise_p, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm_p, hash, noise_p, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W,
 };
 
 const PALETTE: [[u8; 3]; 29] = [
@@ -20,7 +20,7 @@ const TILT: f32 = 1.5;
 const VOFF: f32 = 6.0;
 const CX: f32 = 100.0;
 const LS: f32 = 1.9;
-const DMAX: usize = 9;
+const DMAX: usize = 14;
 const LC: usize = 64;
 const LR: usize = 32;
 const MW: usize = 400;
@@ -60,12 +60,12 @@ const INK: [&str; 32] = [
     "",
 ];
 
-#[inline]
+#[inline(always)]
 fn scale_at(y: f32) -> f32 {
     (y - YH) / (YM - YH)
 }
 
-#[inline]
+#[inline(always)]
 fn ground_v(y: f32) -> f32 {
     TILT * (YM - YH) * (1.0 - (YM - YH) / (y - YH)) + VOFF
 }
@@ -320,11 +320,13 @@ impl CommandCity {
         let mut lot = vec![0i32; N];
 
         for y in 0..H {
-            let s = scale_at(y as f32 + 0.5);
-            let v = ground_v(y as f32 + 0.5);
+            let ly = (y as f32 + 0.5) * INV_S;
+            let s = scale_at(ly);
+            let v = ground_v(ly);
             for x in 0..W {
                 let k = y * W + x;
-                let u = (x as f32 + 0.5 - CX) / s;
+                let lx = (x as f32 + 0.5) * INV_S;
+                let u = (lx - CX) / s;
                 g_u[k] = u;
                 g_v[k] = v;
                 key[k] = key_at(u, v);
@@ -356,12 +358,12 @@ impl CommandCity {
                     0.8 + 3.0 * tall * tall
                 };
                 lot[k] = id;
-                hgt[k] = units * 0.75 * s;
+                hgt[k] = units * 0.75 * s * SCALE;
             }
         }
 
         for x in 0..W {
-            let mut rows = 99.0f32;
+            let mut rows = 99.0f32 * SCALE;
             for y in 0..H {
                 let k = y * W + x;
                 if key[k] > 0.35 || (edge[k] > -ring && edge[k] < 0.4) {
@@ -369,8 +371,8 @@ impl CommandCity {
                 } else {
                     rows += 1.0;
                 }
-                if hgt[k] > rows - 0.6 {
-                    hgt[k] = (rows - 0.6).max(0.0);
+                if hgt[k] > rows - 0.6 * SCALE {
+                    hgt[k] = (rows - 0.6 * SCALE).max(0.0);
                 }
             }
         }
@@ -381,21 +383,21 @@ impl CommandCity {
             for y in 0..H {
                 for x in 0..W {
                     let mut s = 0.0;
-                    for d in -3isize..=3 {
+                    for d in -4isize..=4 {
                         let xx = (x as isize + d).clamp(0, (W - 1) as isize) as usize;
                         s += glow[y * W + xx];
                     }
-                    tmp[y * W + x] = s / 7.0;
+                    tmp[y * W + x] = s / 9.0;
                 }
             }
             for y in 0..H {
                 for x in 0..W {
                     let mut s = 0.0;
-                    for d in -2isize..=2 {
+                    for d in -3isize..=3 {
                         let yy = (y as isize + d).clamp(0, (H - 1) as isize) as usize;
                         s += tmp[yy * W + x];
                     }
-                    glow[y * W + x] = s / 5.0;
+                    glow[y * W + x] = s / 7.0;
                 }
             }
         }
@@ -412,8 +414,9 @@ impl CommandCity {
         let mut blink = vec![0u8; N];
 
         for y in 0..H {
-            let s = scale_at(y as f32 + 0.5);
-            let far = smooth(26.0, 0.0, y as f32) * 0.8;
+            let ly = (y as f32 + 0.5) * INV_S;
+            let s = scale_at(ly);
+            let far = smooth(26.0, 0.0, ly) * 0.8;
             for x in 0..W {
                 let k = y * W + x;
                 let mut hit = 0usize;
@@ -436,28 +439,29 @@ impl CommandCity {
                 let dim = 0.25 + 0.75 * sq[at];
                 if hit != 0 {
                     let id = lot[at];
-                    let face = hgt[at] - hit as f32 >= 1.0;
+                    let face = hgt[at] - hit as f32 >= 1.0 * SCALE;
                     if face {
-                        let z = hit as i32;
-                        let lit = hash(id.wrapping_mul(31).wrapping_add(x as i32), z * 7 + 3);
-                        let on = ((x as i32 + (id & 1)) % 2 == 0) && lit > 0.5 - 0.2 * sq[at];
+                        let z = (hit as f32 * INV_S).round() as i32;
+                        let lx = (x as f32 * INV_S).floor() as i32;
+                        let lit = hash(id.wrapping_mul(31).wrapping_add(lx), z * 7 + 3);
+                        let on = ((lx + (id & 1)) % 2 == 0) && lit > 0.5 - 0.2 * sq[at];
                         cr = 0.03;
                         cg = 0.03;
                         cb = 0.035;
                         ink = 0.45;
                         if on {
-                            let b = (0.42 + 0.4 * hash((x as i32) * 3 + id, z)) * dim;
+                            let b = (0.42 + 0.4 * hash(lx * 3 + id, z)) * dim;
                             let cool = hash(id, 9) > 0.55;
                             cr += b * if cool { 0.84 } else { 1.0 };
                             cg += b * if cool { 0.88 } else { 0.84 };
                             cb += b * if cool { 1.0 } else { 0.6 };
                             ink = 0.7 + 0.3 * sq[at];
-                            if hash(x as i32 + id.wrapping_mul(5), z * 13) > 0.9 {
+                            if hash(lx + id.wrapping_mul(5), z * 13) > 0.9 {
                                 blink[k] = 1;
                             }
                         }
                     } else {
-                        let tone = (0.17 + 0.15 * hash(id, 4)) * dim * (0.8 + 0.2 * (hgt[at] / 3.0).min(1.0));
+                        let tone = (0.17 + 0.15 * hash(id, 4)) * dim * (0.8 + 0.2 * (hgt[at] / (3.0 * SCALE)).min(1.0));
                         cr = tone;
                         cg = tone;
                         cb = tone * 1.06;
@@ -537,9 +541,10 @@ impl CommandCity {
 
         let mut mist = vec![0.0f32; MW * H];
         for y in 0..H {
+            let ly = (y as f32 + 0.5) * INV_S;
             for x in 0..MW {
-                let n = fbm_p(x as f32 * 0.016, y as f32 * 0.055, 4, MW as f32 * 0.016);
-                let band = (0.5 + 0.5 * (y as f32 * 0.09 + 0.6).sin()) * (0.45 + 0.55 * smooth(10.0, 60.0, y as f32));
+                let n = fbm_p(x as f32 * 0.016, ly * 0.055, 4, MW as f32 * 0.016);
+                let band = (0.5 + 0.5 * (ly * 0.09 + 0.6).sin()) * (0.45 + 0.55 * smooth(10.0, 60.0, ly));
                 mist[y * MW + x] = smooth(0.45, 0.75, n) * band;
             }
         }
@@ -605,12 +610,12 @@ impl CommandCity {
                     cb += sh * 0.84;
                 }
                 if self.blink[k] != 0 {
-                    let on = if (t * 0.7 + x as f32 * 1.7 + y as f32 * 0.9).sin() > -0.2 { 1.0 } else { 0.15 };
+                    let on = if (t * 0.7 + x as f32 * INV_S * 1.7 + y as f32 * INV_S * 0.9).sin() > -0.2 { 1.0 } else { 0.15 };
                     cr *= on;
                     cg *= on;
                     cb *= on;
                 }
-                let sx = x as f32 + drift;
+                let sx = (x as f32 + 0.5) * INV_S + drift;
                 let ix = (sx.floor() as isize).rem_euclid(MW as isize) as usize;
                 let fx = sx - sx.floor();
                 let m0 = self.mist[y * MW + ix];

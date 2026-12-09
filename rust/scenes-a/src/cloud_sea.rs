@@ -1,5 +1,5 @@
 use crate::common::{
-    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, N, W,
+    clamp01, fbm_p, hash, mix, noise_p, smooth, PaletteLut, BAYER, COVER, H, INV_S, N, SCALE, W,
 };
 
 const PALETTE: [[u8; 3]; 25] = [
@@ -43,6 +43,7 @@ const SEA_STOPS: [[f32; 4]; 8] = [
     [1.0, 1.0, 0.94, 0.8],
 ];
 
+#[inline(always)]
 fn ramp(stops: &[[f32; 4]], v: f32) -> [f32; 3] {
     let mut i = 1;
     while i < stops.len() - 1 && v > stops[i][0] {
@@ -54,7 +55,7 @@ fn ramp(stops: &[[f32; 4]], v: f32) -> [f32; 3] {
     [mix(a[1], b[1], k), mix(a[2], b[2], k), mix(a[3], b[3], k)]
 }
 
-#[inline]
+#[inline(always)]
 fn prof(j: usize, u: f32) -> f32 {
     let n = fbm_p(u * 0.9, j as f32 * 4.7, 4, PU as f32 * 0.9);
     0.05 + 0.36 * smooth(0.28, 0.74, n).powf(0.85)
@@ -98,10 +99,10 @@ impl CloudSea {
 
         let mut sky = vec![0.0f32; N * 3];
         for r in 0..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
-                let y = r as f32 + 0.5;
-                let xf = x as f32;
-                let dx = xf + 0.5 - SUN_X;
+                let xf = (x as f32 + 0.5) * INV_S;
+                let dx = xf - SUN_X;
                 let v = (y / HZ).min(1.0);
                 let near = (-dx.abs() / 60.0).exp();
                 let g = ramp(&SKY_STOPS, v.powf(1.15 - 0.2 * near));
@@ -157,7 +158,7 @@ impl CloudSea {
 
         let nl = self.dy.len();
         for x in 0..W {
-            let xc = x as f32 + 0.5;
+            let xc = (x as f32 + 0.5) * INV_S;
             let mut ub = H;
             for j in (0..nl).rev() {
                 if ub == 0 {
@@ -174,19 +175,20 @@ impl CloudSea {
                 let ht = self.ht[o + i0] + (self.ht[o + i1] - self.ht[o + i0]) * f;
                 let h = ht * dy;
                 let top = base - h;
-                let r0 = ((top - 0.5).ceil() as isize).max(0) as usize;
+                let r0 = ((top * SCALE - 0.5).ceil() as isize).max(0) as usize;
                 if r0 >= ub {
                     continue;
                 }
                 let slope = self.sl[o + i0] + (self.sl[o + i1] - self.sl[o + i0]) * f;
                 for r in r0..ub {
+                    let y = (r as f32 + 0.5) * INV_S;
                     let k = r * W + x;
                     self.mat[k] = SEA;
                     self.lay[k] = j as u8;
-                    self.sv[k] = (base - r as f32 - 0.5) / h;
+                    self.sv[k] = (base - y) / h;
                     self.sl_buf[k] = slope;
                     self.uu[k] = u;
-                    self.dtop[k] = r as f32 + 0.5 - top;
+                    self.dtop[k] = y - top;
                 }
                 ub = r0;
             }
@@ -195,11 +197,11 @@ impl CloudSea {
         let sr = SR + 0.35 * pulse;
         let glow_k = 1.0 + 0.12 * pulse;
         for r in 0..H {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
                 let k = r * W + x;
                 let m = self.mat[k];
-                let dx = x as f32 + 0.5 - SUN_X;
+                let dx = (x as f32 + 0.5) * INV_S - SUN_X;
                 let dsy = y - SUN_Y;
                 let ds = (dx * dx + dsy * dsy * 2.2).sqrt();
                 let near = (-dx.abs() / 55.0).exp();
@@ -221,9 +223,9 @@ impl CloudSea {
                         cg = mix(cg, 0.94 - 0.3 * e * e * e, a);
                         cb = mix(cb, 0.78 - 0.5 * e * e, a);
                     }
-                    if r < 16 && hash(x as i32, (r * 5 + 3) as i32) > 0.992 {
+                    if y < 16.0 && hash(x as i32, (r * 5 + 3) as i32) > 0.992 {
                         let tw = 0.55 + 0.45 * (t * (0.8 + hash(r as i32, x as i32) * 1.6) + hash(x as i32, r as i32) * 6.28).sin();
-                        let st = tw * smooth(16.0, 2.0, r as f32) * 0.7;
+                        let st = tw * smooth(16.0, 2.0, y) * 0.7;
                         cr = cr.max(st * 0.95);
                         cg = cg.max(st * 0.92);
                         cb = cb.max(st * 0.86);
@@ -273,8 +275,8 @@ impl CloudSea {
 
         for i in 0..3 {
             let fi = i as f32;
-            let bx = ((t * (4.5 + fi * 0.4) + fi * 11.0 + 30.0).rem_euclid((W + 40) as f32)).floor() as i32 - 20;
-            let by = (16.0 + fi * 2.6 + 0.8 * (t * 0.9 + fi * 2.0).sin()).round() as i32;
+            let bx = (((t * (4.5 + fi * 0.4) + fi * 11.0 + 30.0).rem_euclid(240.0) - 20.0) * SCALE).floor() as i32;
+            let by = ((16.0 + fi * 2.6 + 0.8 * (t * 0.9 + fi * 2.0).sin()) * SCALE).round() as i32;
             let up = (t * 7.0 + fi * 1.9).sin() > 0.0;
             let cells_off = if up {
                 [(0, 0), (-1, -1), (1, -1), (-2, -1), (2, -1)]
@@ -298,7 +300,7 @@ impl CloudSea {
         }
 
         for r in 0..H {
-            let fade = smooth((H + 4) as f32, (H - 6) as f32, r as f32 + 0.5);
+            let fade = smooth(104.0, 94.0, (r as f32 + 0.5) * INV_S);
             for x in 0..W {
                 let k = r * W + x;
                 let m = self.mat[k];

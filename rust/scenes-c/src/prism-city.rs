@@ -1,11 +1,13 @@
 use crate::common::{
-    clamp01, fbm, hash, mix, smooth, write_halftone, PaletteLut, H, N, TAU, W,
+    clamp01, fbm, hash, mix, smooth, write_halftone, PaletteLut, H, INV_S, N, SCALE, TAU, W,
 };
 
+const LOG_W: i32 = 200;
+const LOG_H: f32 = 100.0;
 const LOOP: f32 = 12.0;
-const BANK: usize = 64;
+const BANK: usize = 96;
 const BANK_F: f32 = 64.0;
-const WL: usize = 70;
+const WL: usize = 105;
 const WL_F: f32 = 70.0;
 const TX: f32 = 100.5;
 const SHAFT_HALF: f32 = 7.0;
@@ -34,7 +36,7 @@ const PALETTE: [u32; 31] = [
     0x9c2a26, 0xff4b3e,
 ];
 
-#[inline]
+#[inline(always)]
 fn cloud_dist(x: f32, y: f32) -> f32 {
     let circ = |cx: f32, cy: f32, r: f32| (x - cx).hypot(y - cy) - r;
     let bx = (62.0 - x).max(x - 128.0).max(0.0);
@@ -85,7 +87,7 @@ impl PrismCity {
         let mut back = Vec::new();
         let mut x = -2i32;
         let mut i = 0i32;
-        while x < W as i32 {
+        while x < LOG_W {
             let w = 5 + (hash(i, 1) * 7.0).floor() as i32;
             let dx = (x as f32 - 100.0) / 45.0;
             let top = 55 + (hash(i, 2) * 6.0).floor() as i32 - (7.0 * (-dx * dx).exp()).round() as i32;
@@ -106,7 +108,7 @@ impl PrismCity {
         ];
         x = -3;
         i = 0;
-        while x < W as i32 {
+        while x < LOG_W {
             let w = 6 + (hash(i, 11) * 9.0).floor() as i32;
             let mut top = 52 + (hash(i, 12) * 10.0).floor() as i32;
             if x + w > 86 && x < 115 {
@@ -136,13 +138,24 @@ impl PrismCity {
         let side = 2.0 * HALF;
         let path = shaft + side;
 
+        for (bi, b) in front.iter().enumerate() {
+            if b.top < 50 && b.top > 0 {
+                let bw = b.x1 - b.x0;
+                let rx = (((b.x0 + bw / 2) as f32 + 0.5) * SCALE).floor() as i32;
+                let rr = ((b.top - 1) as f32 * SCALE + 0.5).floor() as i32;
+                if rx >= 0 && rx < W as i32 && rr >= 0 && rr < WL as i32 {
+                    reds.push((rx as usize, rr as usize, hash(bi as i32, 12) * 2.0));
+                }
+            }
+        }
+
         for r in 0..WL {
-            let y = r as f32 + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
             let v = y / BANK_F;
             for x in 0..W {
                 let k = r * W + x;
-                let xc = x as f32 + 0.5;
-                let veil = 0.9 + 0.2 * fbm(x as f32 * 0.04, y * 0.07, 3);
+                let xc = (x as f32 + 0.5) * INV_S;
+                let veil = 0.9 + 0.2 * fbm(xc * 0.04, y * 0.07, 3);
                 let low = (-(BANK_F - y) / 7.0).exp() * 0.2;
                 let mut cr = (0.025 + 0.2 * v * v) * veil + low * 0.75;
                 let mut cg = (0.045 + 0.29 * v * v) * veil + low * 0.55;
@@ -156,7 +169,7 @@ impl PrismCity {
                     let lb = smooth(6.0, CLOUD_BASE, y).powf(1.6);
                     let hx = (xc - 98.0) / 40.0;
                     let hb = (-hx * hx).exp();
-                    let puff = fbm(x as f32 * 0.09, y * 0.12, 4) - fbm(x as f32 * 0.09, (y + 2.5) * 0.12, 4);
+                    let puff = fbm(xc * 0.09, y * 0.12, 4) - fbm(xc * 0.09, (y + 2.5) * 0.12, 4);
                     let belly = smooth(CLOUD_BASE - 7.0, CLOUD_BASE - 1.0, y) * 0.25;
                     let b = clamp01(0.1 + 0.8 * lb * (0.55 + 0.45 * hb) + puff + belly);
                     let (kr, kg, kb) = if b < 0.35 {
@@ -199,8 +212,9 @@ impl PrismCity {
                         continue;
                     }
                     m = BACK;
-                    let lx = x as i32 - b.x0;
-                    let ry = r as i32 - b.top;
+                    let lx = (xc - b.x0 as f32).floor() as i32;
+                    let ry = (y - b.top as f32).floor() as i32;
+                    let lk = (b.top + ry) * LOG_W + (b.x0 + lx);
                     cr = 0.06;
                     cg = 0.085;
                     cb = 0.16;
@@ -221,9 +235,9 @@ impl PrismCity {
                     fl = 0.05;
                     if ry >= 2 && ry % 2 == 0 && lx % 2 == 1 && xc < (b.x1 - 1) as f32 {
                         let p = if b.kind == 2 { 0.18 } else { 0.3 };
-                        if hash(k as i32, 4) < p {
-                            let sgn = if hash(k as i32, 5) < 0.3 { -1.0 } else { 1.0 };
-                            win[k] = sgn * (0.35 + 0.2 * hash(k as i32, 6));
+                        if hash(lk, 4) < p {
+                            let sgn = if hash(lk, 5) < 0.3 { -1.0 } else { 1.0 };
+                            win[k] = sgn * (0.35 + 0.2 * hash(lk, 6));
                         }
                     }
                 }
@@ -233,8 +247,9 @@ impl PrismCity {
                         continue;
                     }
                     m = FRONT;
-                    let lx = x as i32 - b.x0;
-                    let ry = r as i32 - b.top;
+                    let lx = (xc - b.x0 as f32).floor() as i32;
+                    let ry = (y - b.top as f32).floor() as i32;
+                    let lk = (b.top + ry) * LOG_W + (b.x0 + lx);
                     let bw = b.x1 - b.x0;
                     let tone = 0.85 + 0.3 * hash(bi as i32, 31);
                     cr = 0.025 * tone;
@@ -254,19 +269,16 @@ impl PrismCity {
                     win[k] = 0.0;
                     if ry >= 2 && lx >= 1 && lx < bw - 1 {
                         let lit = if b.kind == 0 {
-                            ry % 2 == 0 && lx % 2 == 1 && hash(k as i32, 7) < 0.4
+                            ry % 2 == 0 && lx % 2 == 1 && hash(lk, 7) < 0.4
                         } else if b.kind == 1 {
-                            ry % 3 == 0 && hash(bi as i32 * 64 + ry, 8) < 0.4 && hash(k as i32, 8) < 0.75
+                            ry % 3 == 0 && hash(bi as i32 * 64 + ry, 8) < 0.4 && hash(lk, 8) < 0.75
                         } else {
-                            ry % 2 == 0 && lx % 3 == 1 && hash(k as i32, 9) < 0.3
+                            ry % 2 == 0 && lx % 3 == 1 && hash(lk, 9) < 0.3
                         };
                         if lit {
                             let sgn = if hash(bi as i32, 10) < 0.35 { -1.0 } else { 1.0 };
-                            win[k] = sgn * (0.6 + 0.35 * hash(k as i32, 11));
+                            win[k] = sgn * (0.6 + 0.35 * hash(lk, 11));
                         }
-                    }
-                    if b.top < 50 && ry == 0 && lx == bw / 2 && r > 0 {
-                        reds.push((x, r - 1, hash(bi as i32, 12) * 2.0));
                     }
                 }
 
@@ -282,7 +294,7 @@ impl PrismCity {
                         cg += 0.07;
                         cb += 0.11;
                     }
-                    if r % 4 == 0 {
+                    if (y.floor() as i32) % 4 == 0 {
                         cr += 0.008;
                         cg += 0.01;
                         cb += 0.016;
@@ -311,21 +323,21 @@ impl PrismCity {
                 }
 
                 if y >= BANK_F {
-                    let ax = x % 16;
+                    let ax = (xc.floor() as i32).rem_euclid(16);
                     let t = (ax as f32 - 8.5) / 6.5;
                     let crown = BANK_F + 2.2 + 2.6 * t * t;
                     if y < BANK_F + 2.0 || ax < 2 || y < crown {
                         m = DECK;
-                        let s = if r == BANK {
+                        let s = if y < BANK_F + 1.0 {
                             0.1
                         } else {
-                            0.03 + 0.015 * fbm(x as f32 * 0.4, y * 0.4, 2)
+                            0.03 + 0.015 * fbm(xc * 0.4, y * 0.4, 2)
                         };
                         cr = s * 0.9;
                         cg = s;
                         cb = s * 1.5;
                         fl = 0.02;
-                        if ax == 0 && r == BANK + 2 {
+                        if ax == 0 && y >= BANK_F + 2.0 && y < BANK_F + 3.0 {
                             cr = 0.95;
                             cg = 0.72;
                             cb = 0.4;
@@ -350,11 +362,13 @@ impl PrismCity {
         let mut ph1 = vec![0.0f32; N];
         let mut ph2 = vec![0.0f32; N];
         for r in WL..H {
+            let y = (r as f32 + 0.5) * INV_S;
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
                 mat[k] = WATER;
-                ph1[k] = fbm(x as f32 * 0.05, r as f32 * 0.4, 3) * 9.0;
-                ph2[k] = fbm(x as f32 * 0.03 + 40.0, r as f32 * 0.25, 3) * 7.0;
+                ph1[k] = fbm(px * 0.05, y * 0.4, 3) * 9.0;
+                ph2[k] = fbm(px * 0.03 + 40.0, y * 0.25, 3) * 7.0;
             }
         }
 
@@ -384,20 +398,21 @@ impl PrismCity {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn glow(&mut self, lx: f32, ly: f32, rad: f32, a: f32, gr: f32, gg: f32, gb: f32, skip_tower: bool) {
         let n = (rad * 3.0).ceil();
-        let r0 = (ly - n).floor().max(0.0) as usize;
-        let r1 = ((ly + n).ceil() as usize).min(WL);
-        let x0 = (lx - n).floor().max(0.0) as usize;
-        let x1 = ((lx + n).ceil() as usize).min(W);
+        let r0 = ((ly - n) * SCALE).floor().max(0.0) as usize;
+        let r1 = (((ly + n) * SCALE).ceil() as usize).min(WL);
+        let x0 = ((lx - n) * SCALE).floor().max(0.0) as usize;
+        let x1 = (((lx + n) * SCALE).ceil() as usize).min(W);
         for r in r0..r1 {
+            let py = (r as f32 + 0.5) * INV_S;
             for x in x0..x1 {
                 let k = r * W + x;
                 if skip_tower && (self.mat[k] == TOWER || self.mat[k] == SPIRE) {
                     continue;
                 }
-                let dd = (x as f32 + 0.5 - lx).hypot(r as f32 + 0.5 - ly);
+                let dd = ((x as f32 + 0.5) * INV_S - lx).hypot(py - ly);
                 let g = a * (-dd / rad).exp();
                 self.fr[k] += g * gr;
                 self.fg[k] += g * gg;
@@ -480,21 +495,23 @@ impl PrismCity {
                 self.fr[k] = 1.0;
                 self.fg[k] = 0.3;
                 self.fb[k] = 0.25;
-                self.glow(x as f32 + 0.5, r as f32 + 0.5, 1.2, 0.35, 1.0, 0.25, 0.2, false);
+                self.glow((x as f32 + 0.5) * INV_S, (r as f32 + 0.5) * INV_S, 1.2, 0.35, 1.0, 0.25, 0.2, false);
             }
         }
 
-        let x_start = (head - train as f32).floor().max(0.0) as usize;
-        let x_end = ((head + 1.0).ceil() as usize).min(W);
+        let x_start = ((head - train as f32) * SCALE).floor().max(0.0) as usize;
+        let x_end = (((head + 1.0) * SCALE).ceil() as usize).min(W);
         for x in x_start..x_end {
-            let u = (head - x as f32).floor() as i32;
+            let px = (x as f32 + 0.5) * INV_S;
+            let u = (head - px).floor() as i32;
             if u < 0 || u >= train || u % 13 == 12 {
                 continue;
             }
             let c = u % 13;
-            for r in (BANK - 4)..BANK {
+            for r in (BANK - 6)..BANK {
                 let k = r * W + x;
-                let row = r - (BANK - 4);
+                let y = (r as f32 + 0.5) * INV_S;
+                let row = ((y - (BANK_F - 4.0)).floor() as i32).clamp(0, 3);
                 let (mut cr, mut cg, mut cb) = if row == 0 {
                     (0.2, 0.23, 0.3)
                 } else if row == 3 {
@@ -515,11 +532,11 @@ impl PrismCity {
                 self.ff[k] = 0.1;
             }
         }
-        if head >= 0.0 && head < W as f32 + 6.0 {
+        if head >= 0.0 && head < LOG_W as f32 + 6.0 {
             self.glow(head + 1.0, BANK_F - 1.5, 2.2, 0.45, 1.0, 0.95, 0.85, false);
         }
 
-        let bk = (APEX - 1.0).floor() as usize * W + TX.floor() as usize;
+        let bk = ((APEX - 1.0) * SCALE).floor() as usize * W + (TX * SCALE).floor() as usize;
         let bv = blink.max(flare);
         self.fr[bk] += bv;
         self.fg[bk] += bv;
@@ -527,17 +544,19 @@ impl PrismCity {
         self.glow(TX, APEX - 0.5, 1.4 + 2.2 * flare, 0.3 * blink + 0.75 * flare, 1.0, 0.98, 0.95, true);
 
         self.lc.fill(0);
+        let cloud_base_r = (CLOUD_BASE * SCALE) as usize;
         for x in 0..W {
+            let px = (x as f32 + 0.5) * INV_S;
             let mut r = WL - 1;
-            while r > CLOUD_BASE as usize && self.lc[x] < 8 {
+            while r > cloud_base_r && self.lc[x] < 8 {
                 let k = r * W + x;
-                let train_here = r >= BANK - 4 && head - (x as f32) >= 0.0 && head - (x as f32) < train as f32;
+                let train_here = r >= BANK - 6 && head - px >= 0.0 && head - px < train as f32;
                 if (self.mat[k] != SKY && self.mat[k] != CLOUD) || train_here {
                     let pk = self.fr[k].max(self.fg[k]).max(self.fb[k]);
                     if pk >= 0.45 {
                         let i = x * 8 + self.lc[x] as usize;
                         self.lc[x] += 1;
-                        self.l_row[i] = r as f32;
+                        self.l_row[i] = (r as f32 + 0.5) * INV_S;
                         self.l_a[i] = (0.55 * (pk - 0.3).min(0.8)) / pk;
                         self.l_r[i] = self.fr[k];
                         self.l_g[i] = self.fg[k];
@@ -548,7 +567,7 @@ impl PrismCity {
             }
         }
         {
-            let x = TX.floor() as usize;
+            let x = (TX * SCALE).floor() as usize;
             let idx = (self.lc[x] as usize).min(7);
             let i = x * 8 + idx;
             self.lc[x] = (self.lc[x] + 1).min(8);
@@ -560,32 +579,34 @@ impl PrismCity {
         }
 
         for r in WL..H {
-            let d = r as f32 - WL_F + 0.5;
+            let y = (r as f32 + 0.5) * INV_S;
+            let d = y - WL_F;
             let src = WL_F - 0.5 - d * 2.1 - d * d * 0.015;
-            let near = d / (H - WL) as f32;
+            let near = d / (LOG_H - WL_F);
             for x in 0..W {
+                let px = (x as f32 + 0.5) * INV_S;
                 let k = r * W + x;
-                let w = 0.55 * (x as f32 * 0.09 + r as f32 * 1.3 + self.ph1[k] - w1 * tl).sin()
-                    + 0.45 * (x as f32 * 0.04 - r as f32 * 0.7 + self.ph2[k] + w2 * tl).sin();
+                let w = 0.55 * (px * 0.09 + y * 1.3 + self.ph1[k] - w1 * tl).sin()
+                    + 0.45 * (px * 0.04 - y * 0.7 + self.ph2[k] + w2 * tl).sin();
                 let swell = 0.5 + 0.45 * w;
                 let mut cr = (0.045 - 0.015 * near) * swell;
                 let mut cg = (0.085 - 0.025 * near) * swell;
                 let mut cb = (0.2 - 0.06 * near) * swell;
-                let wob = (0.55 * (r as f32 * 0.8 + 1.7 * (x as f32 * 0.05).sin() - w1 * 2.0 * tl).sin()
-                    + 0.45 * (r as f32 * 0.37 + x as f32 * 0.03 + w2 * tl).sin())
+                let wob = (0.55 * (y * 0.8 + 1.7 * (px * 0.05).sin() - w1 * 2.0 * tl).sin()
+                    + 0.45 * (y * 0.37 + px * 0.03 + w2 * tl).sin())
                     * (0.6 + 2.6 * near);
-                let sx = ((x as f32 + wob).round() as i32).clamp(0, W as i32 - 1) as usize;
+                let sx = (((px + wob) * SCALE).round() as i32).clamp(0, W as i32 - 1) as usize;
                 let mut rr = 0.0f32;
                 let mut gg = 0.0f32;
                 let mut bb = 0.0f32;
                 for i in 0..3 {
-                    let sy = ((src - i as f32 * 1.2).round() as i32).clamp(0, WL as i32 - 1) as usize;
+                    let sy = (((src - i as f32 * 1.2) * SCALE).round() as i32).clamp(0, WL as i32 - 1) as usize;
                     let j = sy * W + sx;
                     rr += self.fr[j];
                     gg += self.fg[j];
                     bb += self.fb[j];
                 }
-                let dash = 0.3 + 0.9 * smooth(-0.2, 0.6, (r as f32 * 1.1 + self.ph2[k] - w1 * 2.0 * tl).sin());
+                let dash = 0.3 + 0.9 * smooth(-0.2, 0.6, (y * 1.1 + self.ph2[k] - w1 * 2.0 * tl).sin());
                 let ma = 0.16 * (0.5 + 0.5 * swell + 0.3 * dash);
                 rr *= ma;
                 gg *= ma;
@@ -620,7 +641,7 @@ impl PrismCity {
 
         for r in 0..H {
             let fade = if r >= WL {
-                smooth(H as f32, (H - 16) as f32, r as f32 + 0.5)
+                smooth(LOG_H, LOG_H - 16.0, (r as f32 + 0.5) * INV_S)
             } else {
                 1.0
             };
