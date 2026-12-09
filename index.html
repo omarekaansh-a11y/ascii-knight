@@ -1555,12 +1555,17 @@ function initThemeSwitcher() {
   });
   menuEl.appendChild(randBtn);
 
+  const halfThemes = Math.ceil(THEMES.length / 2);
   THEMES.forEach((t, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "theme-item";
     btn.dataset.slug = t.slug;
-    btn.style.setProperty("--row", String(Math.floor(i / 2) + 1));
+    const col = i < halfThemes ? 1 : 2;
+    const rowIdx = (i % halfThemes) + 1;
+    btn.style.gridColumn = String(col);
+    btn.style.gridRow = String(rowIdx + 1);
+    btn.style.setProperty("--row", String(rowIdx));
     btn.setAttribute("role", "option");
     btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx">${i + 1}</span>`;
     btn.addEventListener("click", () => {
@@ -1571,6 +1576,10 @@ function initThemeSwitcher() {
   });
 
   function stepTheme(delta) {
+    if (randomizeOnLoad) {
+      pickRandomTheme();
+      return;
+    }
     const cur = Math.max(0, THEMES.findIndex(t => t.slug === activeTheme));
     const next = (cur + delta + THEMES.length) % THEMES.length;
     applyTheme(THEMES[next].slug);
