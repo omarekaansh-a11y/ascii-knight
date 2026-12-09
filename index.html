@@ -67,15 +67,23 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     cursor: pointer;
+    touch-action: manipulation;
     padding: 4px 7px;
     border-radius: 999px;
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition:
+      background 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .theme-nav:hover, .theme-toggle:hover {
     background: rgba(255, 255, 255, 0.10);
+  }
+  .theme-nav:active, .theme-toggle:active {
+    transform: scale(0.97);
+    transition-duration: 90ms;
   }
   .theme-swatch {
     width: 8px;
@@ -83,6 +91,7 @@
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.45);
     flex-shrink: 0;
+    transition: background 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .theme-count {
     color: rgba(200, 210, 226, 0.68);
@@ -102,12 +111,28 @@
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
-    display: none;
+    display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 3px;
+    transform-origin: var(--menu-origin-x, 82%) 0px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: scale(0.95);
+    transition:
+      opacity 160ms cubic-bezier(0.32, 0, 0.67, 0),
+      transform 160ms cubic-bezier(0.32, 0, 0.67, 0),
+      visibility 0s linear 160ms;
   }
   .theme-switcher.open .theme-menu {
-    display: grid;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: scale(1);
+    transition:
+      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0s;
   }
   .theme-menu .theme-item:first-child {
     grid-column: 1 / -1;
@@ -131,15 +156,39 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease;
+    touch-action: manipulation;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+    transition:
+      opacity 120ms cubic-bezier(0.32, 0, 0.67, 0) 0ms,
+      transform 120ms cubic-bezier(0.32, 0, 0.67, 0) 0ms,
+      background 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .theme-switcher.open .theme-item {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--row, 0) * 30ms),
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--row, 0) * 30ms),
+      background 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .theme-item:hover {
     background: rgba(255, 255, 255, 0.09);
     color: #fff;
   }
+  .theme-switcher.open .theme-item:active {
+    transform: scale(0.97);
+    transition-delay: 0ms;
+    transition-duration: 90ms;
+  }
   .theme-item.active {
     background: rgba(224, 36, 40, 0.22);
     color: #fff;
+  }
+  .theme-item.active .theme-swatch {
+    transform: scale(1.18);
   }
   .theme-item-idx {
     margin-left: auto;
@@ -1488,6 +1537,7 @@ function initThemeSwitcher() {
   const randBtn = document.createElement("button");
   randBtn.type = "button";
   randBtn.className = "theme-item";
+  randBtn.style.setProperty("--row", "0");
   randBtn.setAttribute("role", "option");
   randBtn.innerHTML = `<span class="theme-swatch" style="background:linear-gradient(135deg,#e02428,#3b82f6)"></span><span>Randomize</span><span class="theme-item-idx">?</span>`;
   function updateRandomizeUI() {
@@ -1509,6 +1559,7 @@ function initThemeSwitcher() {
     btn.type = "button";
     btn.className = "theme-item";
     btn.dataset.slug = t.slug;
+    btn.style.setProperty("--row", String(Math.floor(i / 2) + 1));
     btn.setAttribute("role", "option");
     btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx">${i + 1}</span>`;
     btn.addEventListener("click", () => {
@@ -1527,6 +1578,12 @@ function initThemeSwitcher() {
   if (toggleBtn) {
     toggleBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const tr = toggleBtn.getBoundingClientRect();
+      const mr = menuEl.getBoundingClientRect();
+      if (mr.width > 0) {
+        const originX = Math.max(16, Math.min(mr.width - 16, tr.left + tr.width / 2 - mr.left));
+        menuEl.style.setProperty("--menu-origin-x", originX.toFixed(1) + "px");
+      }
       switcher.classList.toggle("open");
     });
   }
