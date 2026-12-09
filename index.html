@@ -1250,7 +1250,9 @@ function initThemeSwitcher() {
     if (swatchEl) swatchEl.style.background = t.ground;
     const items = menuEl.children;
     for (let i = 0; i < items.length; i++) {
-      items[i].classList.toggle("active", items[i].dataset.slug === t.slug);
+      if (items[i].dataset.slug) {
+        items[i].classList.toggle("active", items[i].dataset.slug === t.slug);
+      }
     }
   }
 
@@ -1336,7 +1338,6 @@ function initThemeSwitcher() {
     activeTheme = t.slug;
     try { localStorage.setItem("ascii-knight:theme", activeTheme); } catch (e) {}
     updateUI(idx);
-    applyClockShadow(t.slug);
 
     const seq = ++loadSeq;
     stopLoop();
@@ -1428,6 +1429,7 @@ function initThemeSwitcher() {
 
         wasmRenderFn(0);
         startWasmLoop();
+        applyClockShadow(t.slug);
         return;
       }
     } catch (err) {
@@ -1446,6 +1448,7 @@ function initThemeSwitcher() {
       scene(0);
       draw();
       startLoop();
+      applyClockShadow(t.slug);
       return;
     }
 
@@ -1461,9 +1464,22 @@ function initThemeSwitcher() {
       if (seq !== loadSeq) return;
       const piece = { default: pieceMod.default, meta: pieceMod.meta };
       stopScene = mountMod.mount(themeView, piece, { motion: true });
+      applyClockShadow(t.slug);
     } catch (err) {
       console.error("Failed to load 2D fallback theme:", t.slug, err);
     }
+  }
+
+  let randomizeOnLoad = false;
+  try { randomizeOnLoad = localStorage.getItem("ascii-knight:randomize") === "1"; } catch (e) {}
+
+  function pickRandomTheme() {
+    const curIdx = THEMES.findIndex(t => t.slug === activeTheme);
+    let nextIdx = Math.floor(Math.random() * THEMES.length);
+    if (THEMES.length > 1 && nextIdx === curIdx) {
+      nextIdx = (nextIdx + 1 + Math.floor(Math.random() * (THEMES.length - 1))) % THEMES.length;
+    }
+    applyTheme(THEMES[nextIdx].slug);
   }
 
   const randBtn = document.createElement("button");
@@ -1471,14 +1487,17 @@ function initThemeSwitcher() {
   randBtn.className = "theme-item";
   randBtn.setAttribute("role", "option");
   randBtn.innerHTML = `<span class="theme-swatch" style="background:linear-gradient(135deg,#e02428,#3b82f6)"></span><span>Randomize</span><span class="theme-item-idx">?</span>`;
+  function updateRandomizeUI() {
+    randBtn.classList.toggle("active", randomizeOnLoad);
+    randBtn.setAttribute("aria-selected", randomizeOnLoad ? "true" : "false");
+  }
+  updateRandomizeUI();
   randBtn.addEventListener("click", () => {
+    randomizeOnLoad = !randomizeOnLoad;
+    try { localStorage.setItem("ascii-knight:randomize", randomizeOnLoad ? "1" : "0"); } catch (e) {}
+    updateRandomizeUI();
     switcher.classList.remove("open");
-    const curIdx = THEMES.findIndex(t => t.slug === activeTheme);
-    let nextIdx = Math.floor(Math.random() * THEMES.length);
-    if (THEMES.length > 1 && nextIdx === curIdx) {
-      nextIdx = (nextIdx + 1 + Math.floor(Math.random() * (THEMES.length - 1))) % THEMES.length;
-    }
-    applyTheme(THEMES[nextIdx].slug);
+    if (randomizeOnLoad) pickRandomTheme();
   });
   menuEl.appendChild(randBtn);
 
@@ -1521,7 +1540,18 @@ function initThemeSwitcher() {
     else if (e.key === "Escape") switcher.classList.remove("open");
   });
 
-  applyTheme(activeTheme);
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+    } else if (document.visibilityState === "visible" && randomizeOnLoad && hiddenAt && Date.now() - hiddenAt >= 2000) {
+      hiddenAt = 0;
+      pickRandomTheme();
+    }
+  });
+
+  if (randomizeOnLoad) pickRandomTheme();
+  else applyTheme(activeTheme);
 }
 
 initThemeSwitcher();
