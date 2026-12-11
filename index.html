@@ -135,28 +135,49 @@
       transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0s linear 0s;
   }
-  .theme-active-indicator {
+  .theme-active-indicator,
+  .theme-hover-indicator {
     position: absolute;
     top: 0;
     left: 0;
     z-index: 0;
-    border-radius: 6px;
-    background: rgba(224, 36, 40, 0.24);
+    border-radius: 11px;
+    corner-shape: squircle;
     pointer-events: none;
     opacity: 0;
+  }
+  .theme-hover-indicator {
+    background: rgba(255, 255, 255, 0.09);
     transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 180ms ease;
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      height 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 120ms cubic-bezier(0.32, 0, 0.67, 0);
+  }
+  .theme-switcher.open .theme-menu:not(.is-reordering) .theme-hover-indicator.visible {
+    opacity: 1;
+  }
+  .theme-active-indicator {
+    background: rgba(224, 36, 40, 0.24);
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      width 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      opacity 120ms cubic-bezier(0.32, 0, 0.67, 0) 0ms;
   }
   .theme-switcher.open .theme-active-indicator.visible {
     opacity: 1;
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      width 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--active-row, 0) * 30ms);
   }
   .theme-menu .theme-item.theme-rand {
     grid-column: 1 / -1;
     margin-bottom: 6px;
-    border-radius: 8px;
+    border-radius: 11px;
+    corner-shape: squircle;
   }
   .theme-menu .theme-item.theme-rand.active {
     background: rgba(224, 36, 40, 0.22);
@@ -201,7 +222,6 @@
       color 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .theme-menu:not(.is-reordering) .theme-item:hover {
-    background: rgba(255, 255, 255, 0.09);
     color: #fff;
   }
   .theme-switcher.open .theme-item:active {
@@ -1346,26 +1366,61 @@ function initThemeSwitcher() {
     themeView.style.background = color;
   }
 
+  const hoverIndicator = document.createElement("div");
+  hoverIndicator.className = "theme-hover-indicator";
+  hoverIndicator.setAttribute("aria-hidden", "true");
+  menuEl.appendChild(hoverIndicator);
+
   const activeIndicator = document.createElement("div");
   activeIndicator.className = "theme-active-indicator";
   activeIndicator.setAttribute("aria-hidden", "true");
   menuEl.appendChild(activeIndicator);
 
-  function syncActiveIndicator(instant) {
+  let hoverReset = true;
+  function moveHoverIndicator(el) {
+    if (!el) {
+      hoverIndicator.classList.remove("visible");
+      hoverReset = true;
+      return;
+    }
+    if (hoverReset) {
+      hoverIndicator.style.transition = "none";
+      hoverIndicator.style.transform = `translate3d(${el.offsetLeft}px, ${el.offsetTop}px, 0)`;
+      hoverIndicator.style.width = el.offsetWidth + "px";
+      hoverIndicator.style.height = el.offsetHeight + "px";
+      hoverIndicator.offsetHeight;
+      hoverIndicator.style.transition = "";
+      hoverReset = false;
+    } else {
+      hoverIndicator.style.transform = `translate3d(${el.offsetLeft}px, ${el.offsetTop}px, 0)`;
+      hoverIndicator.style.width = el.offsetWidth + "px";
+      hoverIndicator.style.height = el.offsetHeight + "px";
+    }
+    hoverIndicator.classList.add("visible");
+  }
+  menuEl.addEventListener("mouseleave", () => moveHoverIndicator(null));
+
+  function syncActiveIndicator(useRowStagger) {
     const activeBtn = menuEl.querySelector(".theme-item.active:not(.theme-rand)");
     if (!activeBtn) {
       activeIndicator.classList.remove("visible");
       return;
     }
-    if (instant) activeIndicator.style.transition = "none";
-    activeIndicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
-    activeIndicator.style.width = activeBtn.offsetWidth + "px";
-    activeIndicator.style.height = activeBtn.offsetHeight + "px";
-    activeIndicator.classList.add("visible");
-    if (instant) {
+    const rowDelay = useRowStagger ? (activeBtn.style.getPropertyValue("--row") || "0") : "0";
+    activeIndicator.style.setProperty("--active-row", rowDelay);
+    if (useRowStagger) {
+      activeIndicator.style.transition = "none";
+      activeIndicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+      activeIndicator.style.width = activeBtn.offsetWidth + "px";
+      activeIndicator.style.height = activeBtn.offsetHeight + "px";
       activeIndicator.offsetHeight;
       activeIndicator.style.transition = "";
+    } else {
+      activeIndicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+      activeIndicator.style.width = activeBtn.offsetWidth + "px";
+      activeIndicator.style.height = activeBtn.offsetHeight + "px";
     }
+    activeIndicator.classList.add("visible");
   }
 
   function updateUI(idx) {
@@ -1664,6 +1719,9 @@ function initThemeSwitcher() {
     btn.dataset.slug = t.slug;
     btn.setAttribute("role", "option");
     btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx"></span>`;
+    btn.addEventListener("pointerenter", () => {
+      if (!menuEl.classList.contains("is-reordering")) moveHoverIndicator(btn);
+    });
     btn.addEventListener("click", () => {
       if (suppressClick) return;
       switcher.classList.remove("open");
@@ -1823,10 +1881,10 @@ function initThemeSwitcher() {
         const originX = Math.max(16, Math.min(mr.width - 16, tr.left + tr.width / 2 - mr.left));
         menuEl.style.setProperty("--menu-origin-x", originX.toFixed(1) + "px");
       }
+      const willOpen = !switcher.classList.contains("open");
+      if (willOpen) syncActiveIndicator(true);
       switcher.classList.toggle("open");
-      if (switcher.classList.contains("open")) {
-        syncActiveIndicator(true);
-      }
+      if (!willOpen) moveHoverIndicator(null);
     });
   }
   if (prevBtn) prevBtn.addEventListener("click", (e) => { e.stopPropagation(); stepTheme(-1); });
