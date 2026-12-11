@@ -104,6 +104,7 @@
     width: min(460px, calc(100vw - 32px));
     max-height: min(640px, 82vh);
     overflow-y: auto;
+    overflow-x: hidden;
     background: rgba(14, 16, 22, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 12px;
@@ -113,7 +114,7 @@
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 3px;
+    gap: 0;
     transform-origin: var(--menu-origin-x, 82%) 0px;
     opacity: 0;
     visibility: hidden;
@@ -134,12 +135,37 @@
       transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0s linear 0s;
   }
-  .theme-menu .theme-item:first-child {
+  .theme-active-indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    border-radius: 6px;
+    background: rgba(224, 36, 40, 0.24);
+    pointer-events: none;
+    opacity: 0;
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease;
+  }
+  .theme-switcher.open .theme-active-indicator.visible {
+    opacity: 1;
+  }
+  .theme-menu .theme-item.theme-rand {
     grid-column: 1 / -1;
+    margin-bottom: 6px;
+    border-radius: 8px;
+  }
+  .theme-menu .theme-item.theme-rand.active {
+    background: rgba(224, 36, 40, 0.22);
   }
   .theme-menu::-webkit-scrollbar { width: 8px; }
   .theme-menu::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 4px; }
   .theme-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -147,7 +173,7 @@
     text-align: left;
     background: transparent;
     border: none;
-    border-radius: 8px;
+    border-radius: 0;
     padding: 7px 10px;
     color: rgba(235, 240, 248, 0.86);
     font-family: inherit;
@@ -174,7 +200,7 @@
       background 140ms cubic-bezier(0.22, 1, 0.36, 1),
       color 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .theme-item:hover {
+  .theme-menu:not(.is-reordering) .theme-item:hover {
     background: rgba(255, 255, 255, 0.09);
     color: #fff;
   }
@@ -184,11 +210,19 @@
     transition-duration: 90ms;
   }
   .theme-item.active {
-    background: rgba(224, 36, 40, 0.22);
     color: #fff;
   }
   .theme-item.active .theme-swatch {
     transform: scale(1.18);
+  }
+  .theme-item.dragging {
+    z-index: 20;
+    background: rgba(28, 32, 44, 0.96);
+    border-radius: 8px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+    color: #fff;
+    cursor: grabbing;
+    transition: none !important;
   }
   .theme-item-idx {
     margin-left: auto;
@@ -1268,6 +1302,23 @@ const THEMES = [
 ];
 
 function initThemeSwitcher() {
+  THEMES.forEach((t, i) => { t.wasmIdx = i; });
+  try {
+    const savedOrder = JSON.parse(localStorage.getItem("ascii-knight:theme-order") || "null");
+    if (Array.isArray(savedOrder) && savedOrder.length) {
+      const bySlug = new Map(THEMES.map(t => [t.slug, t]));
+      const reordered = [];
+      for (const s of savedOrder) {
+        if (bySlug.has(s)) {
+          reordered.push(bySlug.get(s));
+          bySlug.delete(s);
+        }
+      }
+      for (const rem of bySlug.values()) reordered.push(rem);
+      THEMES.splice(0, THEMES.length, ...reordered);
+    }
+  } catch (e) {}
+
   const switcher = document.getElementById("theme-switcher");
   const webglView = document.getElementById("webgl-view");
   const themeView = document.getElementById("theme-view");
@@ -1295,6 +1346,28 @@ function initThemeSwitcher() {
     themeView.style.background = color;
   }
 
+  const activeIndicator = document.createElement("div");
+  activeIndicator.className = "theme-active-indicator";
+  activeIndicator.setAttribute("aria-hidden", "true");
+  menuEl.appendChild(activeIndicator);
+
+  function syncActiveIndicator(instant) {
+    const activeBtn = menuEl.querySelector(".theme-item.active:not(.theme-rand)");
+    if (!activeBtn) {
+      activeIndicator.classList.remove("visible");
+      return;
+    }
+    if (instant) activeIndicator.style.transition = "none";
+    activeIndicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+    activeIndicator.style.width = activeBtn.offsetWidth + "px";
+    activeIndicator.style.height = activeBtn.offsetHeight + "px";
+    activeIndicator.classList.add("visible");
+    if (instant) {
+      activeIndicator.offsetHeight;
+      activeIndicator.style.transition = "";
+    }
+  }
+
   function updateUI(idx) {
     const t = THEMES[idx];
     if (labelEl) labelEl.textContent = t.title;
@@ -1306,6 +1379,7 @@ function initThemeSwitcher() {
         items[i].classList.toggle("active", items[i].dataset.slug === t.slug);
       }
     }
+    syncActiveIndicator(false);
   }
 
   async function loadWasm(url) {
@@ -1410,7 +1484,7 @@ function initThemeSwitcher() {
 
     // Primary path: WebGL + Rust/WASM
     try {
-      const target = getWasmTarget(idx);
+      const target = getWasmTarget(t.wasmIdx);
       const [renderer, exp] = await Promise.all([
         ensureWebGLRenderer(),
         loadWasm(target.url)
@@ -1541,7 +1615,7 @@ function initThemeSwitcher() {
 
   const randBtn = document.createElement("button");
   randBtn.type = "button";
-  randBtn.className = "theme-item";
+  randBtn.className = "theme-item theme-rand";
   randBtn.style.setProperty("--row", "0");
   randBtn.setAttribute("role", "option");
   randBtn.innerHTML = `<span class="theme-swatch" style="background:linear-gradient(135deg,#e02428,#3b82f6)"></span><span>Randomize</span><span class="theme-item-idx">?</span>`;
@@ -1560,24 +1634,175 @@ function initThemeSwitcher() {
   menuEl.appendChild(randBtn);
 
   const halfThemes = Math.ceil(THEMES.length / 2);
-  THEMES.forEach((t, i) => {
+  const themeButtons = new Map();
+  let suppressClick = false;
+
+  function layoutThemeButtons() {
+    THEMES.forEach((t, i) => {
+      const btn = themeButtons.get(t.slug);
+      if (!btn) return;
+      const col = i < halfThemes ? 1 : 2;
+      const rowIdx = (i % halfThemes) + 1;
+      btn.style.gridColumn = String(col);
+      btn.style.gridRow = String(rowIdx + 1);
+      btn.style.setProperty("--row", String(rowIdx));
+      const idxSpan = btn.querySelector(".theme-item-idx");
+      if (idxSpan) idxSpan.textContent = String(i + 1);
+    });
+  }
+
+  function saveThemeOrder() {
+    try {
+      localStorage.setItem("ascii-knight:theme-order", JSON.stringify(THEMES.map(t => t.slug)));
+    } catch (e) {}
+  }
+
+  THEMES.forEach((t) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "theme-item";
     btn.dataset.slug = t.slug;
-    const col = i < halfThemes ? 1 : 2;
-    const rowIdx = (i % halfThemes) + 1;
-    btn.style.gridColumn = String(col);
-    btn.style.gridRow = String(rowIdx + 1);
-    btn.style.setProperty("--row", String(rowIdx));
     btn.setAttribute("role", "option");
-    btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx">${i + 1}</span>`;
+    btn.innerHTML = `<span class="theme-swatch" style="background:${t.ground}"></span><span>${t.title}</span><span class="theme-item-idx"></span>`;
     btn.addEventListener("click", () => {
+      if (suppressClick) return;
       switcher.classList.remove("open");
       applyTheme(t.slug);
     });
+
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const pointerId = e.pointerId;
+      let dragging = false;
+      let initSlotX = btn.offsetLeft;
+      let initSlotY = btn.offsetTop;
+
+      function beginDrag() {
+        if (dragging) return;
+        dragging = true;
+        suppressClick = true;
+        initSlotX = btn.offsetLeft;
+        initSlotY = btn.offsetTop;
+        btn.classList.add("dragging");
+        menuEl.classList.add("is-reordering");
+        try { btn.setPointerCapture(pointerId); } catch (err) {}
+      }
+
+      const holdTimer = setTimeout(beginDrag, 160);
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragging) {
+          if (Math.hypot(dx, dy) > 6) {
+            clearTimeout(holdTimer);
+            beginDrag();
+          } else {
+            return;
+          }
+        }
+        ev.preventDefault();
+        const tx = dx - (btn.offsetLeft - initSlotX);
+        const ty = dy - (btn.offsetTop - initSlotY);
+        btn.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1.03)`;
+
+        // Find slot under pointer
+        const curIdx = THEMES.findIndex(x => x.slug === t.slug);
+        let targetIdx = curIdx;
+        for (let i = 0; i < THEMES.length; i++) {
+          if (i === curIdx) continue;
+          const other = themeButtons.get(THEMES[i].slug);
+          if (!other) continue;
+          const r = other.getBoundingClientRect();
+          if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+            targetIdx = i;
+            break;
+          }
+        }
+        if (targetIdx !== curIdx) {
+          // FLIP First
+          const firstRects = new Map();
+          THEMES.forEach((x) => {
+            if (x.slug === t.slug) return;
+            const el = themeButtons.get(x.slug);
+            if (el) firstRects.set(x.slug, el.getBoundingClientRect());
+          });
+
+          const [moved] = THEMES.splice(curIdx, 1);
+          THEMES.splice(targetIdx, 0, moved);
+          layoutThemeButtons();
+
+          // Keep dragged item glued under cursor
+          const ntx = dx - (btn.offsetLeft - initSlotX);
+          const nty = dy - (btn.offsetTop - initSlotY);
+          btn.style.transform = `translate3d(${ntx}px, ${nty}px, 0) scale(1.03)`;
+
+          // FLIP Invert & Play
+          const movedEls = [];
+          THEMES.forEach((x) => {
+            if (x.slug === t.slug) return;
+            const el = themeButtons.get(x.slug);
+            const first = firstRects.get(x.slug);
+            if (!el || !first) return;
+            const last = el.getBoundingClientRect();
+            const dX = first.left - last.left;
+            const dY = first.top - last.top;
+            if (Math.abs(dX) > 0.5 || Math.abs(dY) > 0.5) {
+              el.style.transition = "none";
+              el.style.transform = `translate3d(${dX}px, ${dY}px, 0)`;
+              movedEls.push(el);
+            }
+          });
+          if (movedEls.length) {
+            menuEl.offsetHeight;
+            requestAnimationFrame(() => {
+              for (const el of movedEls) {
+                el.style.transition = "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+                el.style.transform = "";
+              }
+            });
+          }
+          syncActiveIndicator(false);
+        }
+      }
+
+      function onUp() {
+        clearTimeout(holdTimer);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (dragging) {
+          btn.style.transition = "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+          btn.style.transform = "translate3d(0, 0, 0) scale(1)";
+          saveThemeOrder();
+          const activeIdx = Math.max(0, THEMES.findIndex(x => x.slug === activeTheme));
+          updateUI(activeIdx);
+          setTimeout(() => {
+            btn.classList.remove("dragging");
+            btn.style.transform = "";
+            btn.style.transition = "";
+            menuEl.classList.remove("is-reordering");
+            THEMES.forEach((x) => {
+              const el = themeButtons.get(x.slug);
+              if (el) el.style.transition = "";
+            });
+            syncActiveIndicator(false);
+          }, 190);
+          setTimeout(() => { suppressClick = false; }, 60);
+        }
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+
+    themeButtons.set(t.slug, btn);
     menuEl.appendChild(btn);
   });
+  layoutThemeButtons();
 
   function stepTheme(delta) {
     if (randomizeOnLoad) {
@@ -1599,6 +1824,9 @@ function initThemeSwitcher() {
         menuEl.style.setProperty("--menu-origin-x", originX.toFixed(1) + "px");
       }
       switcher.classList.toggle("open");
+      if (switcher.classList.contains("open")) {
+        syncActiveIndicator(true);
+      }
     });
   }
   if (prevBtn) prevBtn.addEventListener("click", (e) => { e.stopPropagation(); stepTheme(-1); });
